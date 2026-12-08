@@ -49,6 +49,8 @@ class SimMotor:
         self.temp = 32
         self.board_temp = 35
         self.flash_writes = 0
+        self.brake_released = False
+        self.pending_id: int | None = None
         self.log: list[bytes] = []
         self._t = time.monotonic()
 
@@ -85,7 +87,8 @@ class SimMotor:
             if idx == 0x3A:
                 rep[4:8] = struct.pack("<I", self.variant)
             elif rw == 1:
-                rep[4:8] = struct.pack("<f", self.ram.get(idx, 0.0))
+                live = {0x2B: self.speed_dps / 6.0, 0x2A: abs(self.speed_dps) * 0.01}
+                rep[4:8] = struct.pack("<f", live.get(idx, self.ram.get(idx, 0.0)))
             else:
                 if idx not in self.ram:
                     return []
@@ -117,7 +120,7 @@ class SimMotor:
                 new_id = struct.unpack_from("<I", d, 4)[0]
                 if not 1 <= new_id <= 32:
                     return []
-                self.id = rid = new_id
+                self.pending_id = new_id
             elif fn == 0x02:
                 self.ram[0x32] = float(d[4])
             rep[1:8] = d[1:8]
@@ -125,16 +128,23 @@ class SimMotor:
             self.flash[0x21] = self.angle
             self.flash_writes += 1
         elif cmd == 0x76:
+            if self.pending_id:
+                self.id, self.pending_id = self.pending_id, None
             self.ram = dict(self.flash)
             self.target = None
             return []  # rebooting, no reply
         elif cmd in (0x80, 0x81):
             self.target = None
+        elif cmd == 0x77:
+            self.brake_released = True
+        elif cmd == 0x78:
+            self.brake_released = False
         elif cmd == 0x92:
             rep[4:8] = struct.pack("<i", int(round(self.angle * 100)))
         elif cmd == 0x9A:
             rep[1] = self.temp & 0xFF
             rep[2] = self.board_temp & 0xFF
+            rep[3] = 1 if self.brake_released else 0
             rep[4:6] = struct.pack("<h", int(self.voltage * 10))
             rep[6:8] = struct.pack("<H", self.errors)
         elif cmd == 0x9C:
@@ -142,7 +152,7 @@ class SimMotor:
             rep[4:6] = struct.pack("<h", int(self.speed_dps))
             rep[6:8] = struct.pack("<h", int(self.angle) % 360)
         elif cmd == 0xA1:
-            self.target = ("current", struct.unpack_from("<i", d, 4)[0] / 100.0, None)
+            self.target = ("current", struct.unpack_from("<h", d, 4)[0] / 100.0, None)
         elif cmd == 0xA2:
             self.target = ("speed", struct.unpack_from("<i", d, 4)[0] / 100.0, None)
         elif cmd in (0xA4, 0xA8):

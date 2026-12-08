@@ -106,6 +106,16 @@ def test_motion_scaling():
     assert d[0] == 0xA4 and struct.unpack_from("<H", d, 2)[0] == 10 and struct.unpack_from("<i", d, 4)[0] == 9000
 
 
+def test_current_mode_and_brake():
+    t, m = make()
+    m.run_current(-1.5)
+    assert t.sent[-1].data == bytes([0xA1, 0, 0, 0]) + struct.pack("<h", -150) + b"\0\0"
+    m.brake_release()
+    assert m.status1().brake_released is True
+    m.brake_lock()
+    assert m.status1().brake_released is False
+
+
 def test_status_and_errors():
     t, m = make()
     t.motors[0].errors = 0x1008

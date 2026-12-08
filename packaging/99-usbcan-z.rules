@@ -1,0 +1,2 @@
+# MyActuator USBCAN-Z (ZLG USBCAN-I protocol, 0471:1200): user access for rmdsetup (libusb)
+SUBSYSTEM=="usb", ATTR{idVendor}=="0471", ATTR{idProduct}=="1200", MODE="0660", TAG+="uaccess"

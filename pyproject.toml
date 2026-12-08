@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rmdsetup"
+version = "0.1.0"
+description = "Native Linux setup tool for MyActuator RMD motors (reverse-engineered vendor protocol)"
+readme = "README.md"
+requires-python = ">=3.11"
+
+dependencies = ["pyusb>=1.2", "pyserial>=3.5"]
+
+[project.optional-dependencies]
+gui = ["PySide6>=6.5", "pyqtgraph>=0.13", "openpyxl>=3.1"]
+
+[project.scripts]
+rmdsetup = "rmdsetup.cli:main"
+
+[project.gui-scripts]
+rmdsetup-gui = "rmdsetup.gui.app:main"
+
+[tool.setuptools.packages.find]
+include = ["rmdsetup*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=RMD Setup (MyActuator)
+Comment=Configure and test MyActuator RMD motors
+Exec=rmdsetup-gui
+Icon=preferences-system
+Terminal=false
+Categories=Development;Electronics;

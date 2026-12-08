@@ -71,6 +71,8 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("mode", choices=["current", "speed", "pos", "inc"])
     run.add_argument("values", type=float, nargs="+")
     sub.add_parser("off", help="motor off (0x80)")
+    br = sub.add_parser("brake", help="holding brake: release (0x77) / lock (0x78)")
+    br.add_argument("action", choices=["release", "lock"])
     sub.add_parser("reboot", help="system reset (0x76)")
     raw = sub.add_parser("raw", help="send raw 8-byte command, print reply: e.g. `raw 9a`")
     raw.add_argument("hex", nargs="+")
@@ -192,6 +194,9 @@ def _dispatch(a) -> int:  # noqa: C901 - flat command switch
                 (mot.run_position if a.mode == "pos" else mot.run_increment)(v[0], v[1])
         elif a.cmd == "off":
             mot.motor_off()
+        elif a.cmd == "brake":
+            (mot.brake_release if a.action == "release" else mot.brake_lock)()
+            print(f"brake {a.action}d")
         elif a.cmd == "reboot":
             mot.reboot()
         elif a.cmd == "raw":

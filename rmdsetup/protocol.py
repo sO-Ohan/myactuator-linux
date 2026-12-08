@@ -211,7 +211,8 @@ class Status:
     value_2a: float | None = None   # live value idx 0x2A (current? unverified)
     voltage: float | None = None
     temp: int | None = None
-    board_temp: int | None = None
+    board_temp: int | None = None   # 0x9A DATA[2]: MOS / power-stage temperature (V4.4 doc)
+    brake_released: bool | None = None  # 0x9A DATA[3]
     error_state: int = 0
     errors: list[str] = field(default_factory=list)
     t: float = field(default_factory=time.monotonic)
@@ -399,14 +400,32 @@ class Motor:
         self.reboot()
         time.sleep(1.0)
 
-    def change_id(self, new_id: int) -> None:
+    def change_id(self, new_id: int, settle_s: float = 3.0) -> None:
+        """Vendor frame `20 05 05 00 <id>` (V4.4 doc has DATA[2]=0; firmware echoes the frame).
+
+        The new ID takes effect after reboot (V4.4 doc), so accept the echo from either ID,
+        reboot, then confirm the motor answers on the new ID before switching the link.
+        """
         if not 1 <= new_id <= 32:
             raise MotorError("motor ID must be 1..32")
-        self.link.request(bytes([0x20, 0x05, 0x05, 0x00]) + struct.pack("<I", new_id), wait=True,
-                          reply_id=new_id, timeout=0.3)
+        old = self.motor_id
+        frame = bytes([0x20, 0x05, 0x05, 0x00]) + struct.pack("<I", new_id)
+        try:
+            self.link.request(frame, timeout=0.3)
+        except NoReply:
+            self.link.request(frame, timeout=0.3, reply_id=new_id)
         self.reboot()
         self.link.set_motor_id(new_id)
-        time.sleep(1.0)
+        deadline = time.monotonic() + settle_s
+        while time.monotonic() < deadline:
+            time.sleep(0.3)
+            try:
+                self.cmd(0x9A)
+                return
+            except NoReply:
+                continue
+        self.link.set_motor_id(old)
+        raise MotorError(f"motor did not come back on ID {new_id}; still using ID {old}. Run a scan.")
 
     # ---- live data -------------------------------------------------------------------------
     def angle(self) -> float:
@@ -416,7 +435,7 @@ class Motor:
         r = self.cmd(0x9A)
         st = struct.unpack_from("<H", r, 6)[0]
         return Status(temp=struct.unpack_from("b", r, 1)[0], board_temp=struct.unpack_from("b", r, 2)[0],
-                      voltage=struct.unpack_from("<h", r, 4)[0] / 10.0, error_state=st, errors=decode_errors(st))
+                      brake_released=bool(r[3]), voltage=struct.unpack_from("<h", r, 4)[0] / 10.0, error_state=st, errors=decode_errors(st))
 
     def live(self) -> Status:
         s = self.status1()
@@ -438,7 +457,15 @@ class Motor:
         self.cmd(0x81, wait=False)
 
     def run_current(self, amps: float) -> None:
-        self.cmd(0xA1, 0, 0, 0, *struct.pack("<i", int(round(100 * amps))), wait=False)
+        """0xA1: int16 0.01 A in DATA[4..5] (V4.4 doc). Braked motors need brake_release() first."""
+        iq = max(-32768, min(32767, int(round(100 * amps))))
+        self.cmd(0xA1, 0, 0, 0, *struct.pack("<h", iq), 0, 0, wait=False)
+
+    def brake_release(self) -> None:
+        self.cmd(0x77)
+
+    def brake_lock(self) -> None:
+        self.cmd(0x78)
 
     def run_speed(self, rpm: float) -> None:
         self.cmd(0xA2, 0, 0, 0, *struct.pack("<i", int(round(600 * rpm / self._ratio()))), wait=False)

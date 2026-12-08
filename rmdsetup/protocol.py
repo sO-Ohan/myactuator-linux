@@ -229,8 +229,8 @@ class MotorInfo:
 @dataclass
 class Status:
     angle: float | None = None
-    value_2b: float | None = None   # live value idx 0x2B (speed? unverified)
-    value_2a: float | None = None   # live value idx 0x2A (current? unverified)
+    value_2b: float | None = None   # idx 0x2B: rotor speed, rpm (verified on X4-36)
+    value_2a: float | None = None   # idx 0x2A: q-axis current, A (verified, = 0x9C iq)
     voltage: float | None = None
     temp: int | None = None
     board_temp: int | None = None   # 0x9A DATA[2]: MOS / power-stage temperature (V4.4 doc)

@@ -40,6 +40,7 @@ def test_gui_session(app, monkeypatch, tmp_path):
     w._toggle_connect()
     assert wait_until(app, lambda: w.motor is not None), errors
     assert w.motor.link.read_only
+    assert not w.btn_run.isEnabled() and w.btn_off.isEnabled()   # motion locked, MOTOR OFF available
 
     # read-only: a save is refused before anything is sent
     w.forms["protection"].edits["over_voltage"].setText("47")
@@ -69,8 +70,22 @@ def test_gui_session(app, monkeypatch, tmp_path):
 
     # live data
     w.live.setChecked(True)
-    assert wait_until(app, lambda: w.st["voltage"].text() == "24.000"), errors
-    w._run()
+    assert wait_until(app, lambda: w.last_status is not None and w.last_status.voltage == 24.0), errors
+    assert w.btn_run.isEnabled()
+    import struct
+    tr = w.motor.link.transport
+    w._run()                                   # default: speed 10 rpm out = 6000 x 0.01 dps, torque 30 %
+    assert wait_until(app, lambda: any(f.data[:2] == bytes([0xA2, 30]) and
+                                       struct.unpack_from("<i", f.data, 4)[0] == 6000 for f in tr.sent)), errors
+    assert w.preview.text().split()[2:10] == [b for b in bytes([0xA2, 30, 0, 0]).hex(" ").split()] + \
+        struct.pack("<i", 6000).hex(" ").split()     # preview shows exactly what was sent
+    w.lim_rpm.setValue(5)
+    n = len(tr.sent)
+    w._run()                                   # 10 rpm > 5 rpm limit: refused, nothing sent
+    assert errors and "safety limit" in errors[-1]
+    errors.clear()
+    app.processEvents()
+    assert not any(f.data[0] == 0xA2 for f in tr.sent[n:])
     w._motor_off()
     w.live.setChecked(False)
 

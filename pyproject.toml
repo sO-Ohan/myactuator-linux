@@ -23,5 +23,8 @@ rmdsetup-gui = "rmdsetup.gui.app:main"
 [tool.setuptools.packages.find]
 include = ["rmdsetup*"]
 
+[tool.setuptools.package-data]
+rmdsetup = ["data/*.json"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

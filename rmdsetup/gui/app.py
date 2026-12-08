@@ -183,7 +183,7 @@ class MainWindow(QMainWindow):
         self._jobs: set[_Job] = set()
         self._live_busy = False
         self.forms: dict[str, ParamForm | PidTable] = {}
-        self.hist = {k: deque(maxlen=1200) for k in ("t", "angle", "out_rpm", "iq", "temp", "board_temp")}
+        self.hist = {k: deque(maxlen=6000) for k in ("t", "angle", "out_rpm", "iq")}
         self.last_status: Status | None = None
         self._jog_dir = 0
         self._moved = False
@@ -194,13 +194,15 @@ class MainWindow(QMainWindow):
         root.setContentsMargins(10, 8, 10, 4)
         root.setSpacing(8)
         root.addLayout(self._build_conn_bar(sim))
-        root.addWidget(self._build_header())
+        hdr = self._build_header()
+        hdr.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
+        root.addWidget(hdr)
         self.tabs = QTabWidget()
         self.tabs.addTab(self._scroll(self._build_basic()), "Motor && encoder")
         self.tabs.addTab(self._scroll(self._build_advanced()), "Parameters")
         self.tabs.addTab(self._build_run(), "Drive")
         self.tabs.addTab(self._build_console(), "Console")
-        root.addWidget(self.tabs)
+        root.addWidget(self.tabs, 1)
         self.setCentralWidget(central)
         self.statusBar().showMessage("not connected")
         self.sb_rate = QLabel("")
@@ -278,7 +280,7 @@ class MainWindow(QMainWindow):
         h = QHBoxLayout()
         self.iface = QComboBox()
         self.iface.setEditable(True)
-        self.iface.setMinimumWidth(220)
+        self.iface.setMinimumWidth(150)
         self._refresh_ifaces(sim)
         refresh = QPushButton("↻")
         refresh.setToolTip("Rescan interfaces")
@@ -299,12 +301,24 @@ class MainWindow(QMainWindow):
         self.btn_connect.setProperty("variant", "primary")
         self.mode_label = Pill("READ-ONLY", "ok")
         self.conn_label = Pill("disconnected", "idle")
-        for w in (QLabel("Interface"), self.iface, refresh, QLabel("Motor ID"), self.mid, self.btn_connect,
-                  self.btn_scan, self.allow_writes, self.unlock, self.mode_label):
+        self.iface.setToolTip("Interface")
+        self.mid.setPrefix("ID ")
+        self.mid.setToolTip("Motor CAN ID")
+        for w in (self.iface, refresh, self.mid, self.btn_connect, self.btn_scan):
             h.addWidget(w)
         h.addStretch(1)
         h.addWidget(self.conn_label)
-        return h
+        h2 = QHBoxLayout()
+        for w in (self.allow_writes, self.unlock):
+            h2.addWidget(w)
+        h2.addStretch(1)
+        h2.addWidget(self.mode_label)
+        self.status_pills = h2                 # fault / brake pills are added here by _build_header
+        v = QVBoxLayout()
+        v.setSpacing(4)
+        v.addLayout(h)
+        v.addLayout(h2)
+        return v
 
     def _refresh_ifaces(self, sim_first: bool) -> None:
         from ..transports.socketcan import list_interfaces
@@ -332,6 +346,8 @@ class MainWindow(QMainWindow):
             for t in getattr(self, "tiles", {}).values():
                 t.set_value(None)
             self.leds.set_unknown()
+            self.flags_card.setVisible(False)
+            self.fault_pill.set_state("faults —", "idle")
             self.brake_pill.set_state("brake —", "idle")
         self._update_motion_enabled()
 
@@ -742,54 +758,82 @@ class MainWindow(QMainWindow):
         row = QHBoxLayout()
         row.setSpacing(8)
         self.tiles: dict[str, ValueTile] = {}
-        for key, title, unit, fmt in (("angle", "Output angle", "°", "{:+.2f}"),
-                                      ("out_rpm", "Output speed", "rpm", "{:+.2f}"),
-                                      ("rotor", "Rotor speed", "rpm", "{:+.0f}"),
-                                      ("iq", "Current Iq", "A", "{:+.2f}"),
-                                      ("torque", "Torque (est.)", "Nm", "{:+.2f}"),
-                                      ("voltage", "Bus voltage", "V", "{:.1f}"),
-                                      ("temp", "Motor temp", "°C", "{:.0f}"),
-                                      ("board_temp", "MOS temp", "°C", "{:.0f}")):
+        for key, title, unit, fmt in (("angle", "Angle", "°", "{:+.1f}"),
+                                      ("out_rpm", "Speed", "rpm", "{:+.1f}"),
+                                      ("iq", "Current", "A", "{:+.2f}"),
+                                      ("voltage", "Voltage", "V", "{:.1f}"),
+                                      ("temp", "Motor", "°C", "{:.0f}"),
+                                      ("board_temp", "Driver", "°C", "{:.0f}")):
             t = ValueTile(title, unit, fmt)
             t.set_value(None)
+            t.setMinimumWidth(96)
+            vf = QFont(MONO)
+            vf.setPixelSize(18)
+            vf.setBold(True)
+            t._value.setFont(vf)
             self.tiles[key] = t
             row.addWidget(t, 1)
+        self.fault_pill = Pill("faults —", "idle")
+        self.brake_pill = Pill("brake —", "idle")
+        self.status_pills.insertWidget(self.status_pills.count() - 1, self.fault_pill)
+        self.status_pills.insertWidget(self.status_pills.count() - 1, self.brake_pill)
         v.addLayout(row)
-        flags = QFrame()
-        flags.setProperty("role", "card")
-        flags.setObjectName("flagsCard")
-        flags.setStyleSheet(f"#flagsCard {{ background:{COLORS['panel']}; border:1px solid {COLORS['border']};"
-                            f" border-radius:8px; }}")
-        h = QHBoxLayout(flags)
+        self.flags_card = QFrame()
+        self.flags_card.setObjectName("flagsCard")
+        self.flags_card.setStyleSheet(f"#flagsCard {{ background:{COLORS['panel']}; border:1px solid {COLORS['bad']};"
+                                      f" border-radius:8px; }}")
+        h = QHBoxLayout(self.flags_card)
         h.setContentsMargins(12, 6, 12, 6)
-        lab = QLabel("FAULT FLAGS\n0x9A")
-        lab.setProperty("role", "muted")
-        h.addWidget(lab)
-        self.leds = LedPanel([(n, n) for n in ERROR_BITS.values()], columns=6)
+        self.leds = LedPanel([(n, n) for n in ERROR_BITS.values()], columns=4)
         self.leds.set_unknown()
         h.addWidget(self.leds, 1)
-        self.brake_pill = Pill("brake —", "idle")
-        h.addWidget(self.brake_pill)
-        v.addWidget(flags)
+        self.flags_card.setVisible(False)          # only shown while a fault is active
+        v.addWidget(self.flags_card)
+        return w
+
+    @staticmethod
+    def _section(title: str, body: QWidget, open_: bool = False) -> QWidget:
+        """Collapsible section: a flat toggle header and a body that is hidden until opened."""
+        from PySide6.QtWidgets import QToolButton
+        w = QWidget()
+        v = QVBoxLayout(w)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(2)
+        b = QToolButton()
+        b.setText(title)
+        b.setCheckable(True)
+        b.setChecked(open_)
+        b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        b.setArrowType(Qt.ArrowType.DownArrow if open_ else Qt.ArrowType.RightArrow)
+        b.setStyleSheet(f"QToolButton {{ border:none; color:{COLORS['muted']}; font-weight:bold; padding:4px 0; }}"
+                        f"QToolButton:hover {{ color:{COLORS['text']}; }}")
+        body.setVisible(open_)
+
+        def toggled(on):
+            body.setVisible(on)
+            b.setArrowType(Qt.ArrowType.DownArrow if on else Qt.ArrowType.RightArrow)
+        b.toggled.connect(toggled)
+        v.addWidget(b)
+        v.addWidget(body)
         return w
 
     # ---------- Drive tab
     def _build_run(self) -> QWidget:
-        w = QWidget()
-        g = QHBoxLayout(w)
-        g.setSpacing(10)
+        from PySide6.QtWidgets import QSplitter
         left_w = QWidget()
         left = QVBoxLayout(left_w)
         left.setContentsMargins(0, 0, 6, 0)
+        left.setSpacing(6)
 
         drive = QGroupBox("Drive")
         v = QVBoxLayout(drive)
+        v.setSpacing(8)
         seg = QHBoxLayout()
         seg.setSpacing(4)
         self.mode_group = QButtonGroup(self)
         checked = (f"QPushButton:checked {{ background:{COLORS['accent']}; color:white; "
                    f"border:1px solid {COLORS['accent']}; font-weight:bold; }}")
-        for i, t in enumerate(("Speed", "Position", "Increment", "Current")):
+        for i, t in enumerate(("Speed", "Position", "Step", "Current")):
             b = QPushButton(t)
             b.setCheckable(True)
             b.setStyleSheet(checked)
@@ -807,70 +851,54 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget()
         p = QWidget()
         f = QFormLayout(p)
+        f.setContentsMargins(0, 0, 0, 0)
         self.sp_rpm = self._dspin(-1000, 1000, 10, " rpm")
-        self.sp_tq = QSpinBox()
-        self.sp_tq.setRange(1, 255)
-        self.sp_tq.setValue(30)
-        self.sp_tq.setSuffix(" % rated")
-        self.sp_auto = self._dspin(0, 3600, 10, " s")
-        self.sp_auto.setToolTip("0 = run until STOP")
-        f.addRow("Output speed", self.sp_rpm)
-        f.addRow("Torque limit (A2 DATA[1])", self.sp_tq)
-        f.addRow("Auto-stop after", self.sp_auto)
+        f.addRow("Speed", self.sp_rpm)
         self.stack.addWidget(p)
 
         p = QWidget()
         f = QFormLayout(p)
+        f.setContentsMargins(0, 0, 0, 0)
         self.sp_pos = self._dspin(-1e6, 1e6, 0, " °")
         self.sp_speed = self._dspin(0.1, 1000, 10, " rpm")
-        f.addRow("Target angle (absolute)", self.sp_pos)
-        f.addRow("Max speed (output)", self.sp_speed)
+        f.addRow("Go to angle", self.sp_pos)
+        f.addRow("Speed", self.sp_speed)
         q = QHBoxLayout()
-        for text, deg in (("Go to 0°", None), ("−90°", -90.0), ("+90°", 90.0), ("+360°", 360.0)):
+        for text, deg in (("0°", None), ("−90°", -90.0), ("+90°", 90.0), ("+360°", 360.0)):
             b = QPushButton(text)
+            b.setToolTip("Go to 0°" if deg is None else f"Move by {deg:+g}°")
             b.clicked.connect(lambda _=False, d=deg: self._quick_move(d))
+            self._quick_btns = getattr(self, "_quick_btns", []) + [b]
             q.addWidget(b)
         f.addRow("Quick", q)
-        f.addRow(note("Position commands have no torque-limit field; the motor's stall current applies."))
         self.stack.addWidget(p)
 
         p = QWidget()
         f = QFormLayout(p)
+        f.setContentsMargins(0, 0, 0, 0)
         self.sp_inc = self._dspin(-1e6, 1e6, 90, " °")
         self.sp_inc_speed = self._dspin(0.1, 1000, 10, " rpm")
-        f.addRow("Step (relative)", self.sp_inc)
-        f.addRow("Max speed (output)", self.sp_inc_speed)
+        f.addRow("Move by", self.sp_inc)
+        f.addRow("Speed", self.sp_inc_speed)
         self.stack.addWidget(p)
 
         p = QWidget()
         f = QFormLayout(p)
+        f.setContentsMargins(0, 0, 0, 0)
         self.sp_cur = self._dspin(-50, 50, 0.5, " A")
-        self.sp_cur_auto = self._dspin(0, 600, 3, " s")
-        self.sp_cur_auto.setToolTip("0 = run until STOP / MOTOR OFF")
-        f.addRow("Iq current", self.sp_cur)
-        f.addRow("Auto-off after", self.sp_cur_auto)
-        f.addRow(note("With no load, a constant current keeps accelerating the rotor. Braked motors need "
-                      "Brake release first."))
+        f.addRow("Current", self.sp_cur)
         self.stack.addWidget(p)
         v.addWidget(self.stack)
         self.mode_group.idToggled.connect(self._mode_changed)
-        for sp in (self.sp_rpm, self.sp_tq, self.sp_pos, self.sp_speed, self.sp_inc, self.sp_inc_speed, self.sp_cur):
-            sp.valueChanged.connect(self._update_preview)
-
-        self.preview = QLabel("")
-        self.preview.setFont(MONO)
-        self.preview.setWordWrap(True)
-        self.preview.setProperty("role", "muted")
-        self.preview.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        v.addWidget(self.preview)
+        self._mode_changed(0, True)
 
         row = QHBoxLayout()
-        self.btn_run = QPushButton("▶  RUN  (F5)")
-        self.btn_stop = QPushButton("■  STOP  (F6)")
-        self.btn_off = QPushButton("⏻  MOTOR OFF  (Esc)")
-        for b, var, fn, tip in ((self.btn_run, "success", self._run, "Send the command shown above"),
-                                (self.btn_stop, "warning", self._stop, "0x81: stop the motion"),
-                                (self.btn_off, "danger", self._motor_off, "0x80: power stage off, shaft free")):
+        self.btn_run = QPushButton("▶  RUN")
+        self.btn_stop = QPushButton("■  STOP")
+        self.btn_off = QPushButton("⏻  OFF")
+        for b, var, fn, tip in ((self.btn_run, "success", self._run, "F5"),
+                                (self.btn_stop, "warning", self._stop, "F6 · 0x81 stop, holds"),
+                                (self.btn_off, "danger", self._motor_off, "Esc · 0x80 motor off, shaft free")):
             b.setProperty("variant", var)
             b.setProperty("size", "big")
             b.setToolTip(tip)
@@ -882,32 +910,54 @@ class MainWindow(QMainWindow):
         v.addWidget(self.motion_hint)
 
         jog = QHBoxLayout()
-        self.btn_jog_l = QPushButton("◀  hold to jog")
-        self.btn_jog_r = QPushButton("hold to jog  ▶")
+        self.btn_jog_l = QPushButton("◀ jog")
+        self.btn_jog_r = QPushButton("jog ▶")
         self.sp_jog = self._dspin(0.5, 60, 5, " rpm")
         self.btn_jog_l.pressed.connect(lambda: self._jog_start(-1))
         self.btn_jog_r.pressed.connect(lambda: self._jog_start(+1))
         for b in (self.btn_jog_l, self.btn_jog_r):
             b.released.connect(self._jog_stop)
-            b.setToolTip("Dead-man jog: runs only while held (speed mode, torque limit above), max 30 s.")
+            b.setToolTip("Hold to move, release to stop (max 30 s)")
         jog.addWidget(self.btn_jog_l, 1)
         jog.addWidget(self.sp_jog)
         jog.addWidget(self.btn_jog_r, 1)
         v.addLayout(jog)
         left.addWidget(drive)
 
-        lim = QGroupBox("Safety limits (enforced by this GUI)")
-        f = QFormLayout(lim)
+        # --- folded sections
+        body = QWidget()
+        f = QFormLayout(body)
+        self.sp_tq = QSpinBox()
+        self.sp_tq.setRange(1, 255)
+        self.sp_tq.setValue(30)
+        self.sp_tq.setSuffix(" % rated")
+        self.sp_auto = self._dspin(0, 3600, 10, " s")
+        self.sp_cur_auto = self._dspin(0, 600, 3, " s")
         self.lim_rpm = self._dspin(0.1, 1000, 30, " rpm")
         self.lim_cur = self._dspin(0.1, 50, 3, " A")
-        f.addRow("Max output speed", self.lim_rpm)
-        f.addRow("Max current (current mode)", self.lim_cur)
-        f.addRow(note("Commands above these are refused before anything is sent. Defaults suit an unloaded "
-                      "bench test."))
-        left.addWidget(lim)
+        f.addRow("Torque limit (speed, jog)", self.sp_tq)
+        f.addRow("Speed mode auto-stop", self.sp_auto)
+        f.addRow("Current mode auto-off", self.sp_cur_auto)
+        f.addRow("Max speed allowed", self.lim_rpm)
+        f.addRow("Max current allowed", self.lim_cur)
+        f.addRow(note("0 s = no auto-stop. Commands over the max are refused. Position modes have no torque "
+                      "limit (stall current applies)."))
+        left.addWidget(self._section("Limits && auto-stop", body))
 
-        sysg = QGroupBox("Brake / system")
-        h = QHBoxLayout(sysg)
+        body = QWidget()
+        bv = QVBoxLayout(body)
+        self.preview = QLabel("")
+        self.preview.setFont(MONO)
+        self.preview.setWordWrap(True)
+        self.preview.setProperty("role", "muted")
+        self.preview.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        bv.addWidget(self.preview)
+        left.addWidget(self._section("Command frame", body))
+        for sp in (self.sp_rpm, self.sp_tq, self.sp_pos, self.sp_speed, self.sp_inc, self.sp_inc_speed, self.sp_cur):
+            sp.valueChanged.connect(self._update_preview)
+
+        body = QWidget()
+        h = QHBoxLayout(body)
         for text, name, tip in (("Brake release", "brake_release", "0x77 (motors with a holding brake)"),
                                 ("Brake lock", "brake_lock", "0x78"),
                                 ("Reboot motor", "reboot", "0x76 system reset")):
@@ -915,16 +965,15 @@ class MainWindow(QMainWindow):
             b.setToolTip(tip)
             b.clicked.connect(lambda _=False, n=name: self._motion_allowed() and self.submit(getattr(self.motor, n)))
             h.addWidget(b)
-        left.addWidget(sysg)
+        left.addWidget(self._section("Brake / reboot", body))
 
-        rec = QGroupBox("Reciprocating test (absolute positions, output units)")
-        f2 = QFormLayout(rec)
+        body = QWidget()
+        f2 = QFormLayout(body)
         self.r_pos1, self.r_spd1, self.r_ms1 = (self._dspin(-1e6, 1e6, 0, " °"), self._dspin(0.1, 1000, 10, " rpm"),
                                                 self._dspin(10, 1e6, 3000, " ms"))
         self.r_pos2, self.r_spd2, self.r_ms2 = (self._dspin(-1e6, 1e6, 90, " °"), self._dspin(0.1, 1000, 10, " rpm"),
                                                 self._dspin(10, 1e6, 3000, " ms"))
-        for lab, a, b, c in (("Point 1", self.r_pos1, self.r_spd1, self.r_ms1),
-                             ("Point 2", self.r_pos2, self.r_spd2, self.r_ms2)):
+        for lab, a, b, c in (("A", self.r_pos1, self.r_spd1, self.r_ms1), ("B", self.r_pos2, self.r_spd2, self.r_ms2)):
             hh = QHBoxLayout()
             for x in (a, b, c):
                 hh.addWidget(x)
@@ -937,25 +986,15 @@ class MainWindow(QMainWindow):
         hh.addWidget(b1)
         hh.addWidget(b2)
         f2.addRow(hh)
-        left.addWidget(rec)
+        left.addWidget(self._section("Back-and-forth test", body))
         left.addStretch(1)
         sc = self._scroll(left_w)
-        sc.setMinimumWidth(470)
-        sc.setMaximumWidth(520)
-        g.addWidget(sc)
+        sc.setMinimumWidth(300)
 
-        right = QVBoxLayout()
-        gauges = QHBoxLayout()
-        self.gauges = {
-            "out_rpm": ArcGauge("Output speed", "rpm", -30, 30, warn=20, bad=28, fmt="{:+.1f}"),
-            "iq": ArcGauge("Current Iq", "A", -5, 5, warn=2.5, bad=4, fmt="{:+.2f}"),
-            "voltage": ArcGauge("Bus voltage", "V", 0, 60, warn=50, bad=55),
-            "temp": ArcGauge("Motor temp", "°C", 0, 120, warn=70, bad=90, fmt="{:.0f}"),
-            "board_temp": ArcGauge("MOS temp", "°C", 0, 120, warn=70, bad=90, fmt="{:.0f}"),
-        }
-        for gg in self.gauges.values():
-            gauges.addWidget(gg)
-        right.addLayout(gauges)
+        right_w = QWidget()
+        right = QVBoxLayout(right_w)
+        right.setContentsMargins(6, 0, 0, 0)
+        self.gauges = {}
         ctrl = QHBoxLayout()
         self.live = QCheckBox("Live")
         self.live.toggled.connect(self._live_toggled)
@@ -965,11 +1004,11 @@ class MainWindow(QMainWindow):
         self.live_ms.setSuffix(" ms")
         self.win_s = QSpinBox()
         self.win_s.setRange(5, 600)
-        self.win_s.setValue(60)
-        self.win_s.setSuffix(" s window")
-        clr = QPushButton("Clear plots")
+        self.win_s.setValue(30)
+        self.win_s.setSuffix(" s")
+        clr = QPushButton("Clear")
         clr.clicked.connect(lambda: [d.clear() for d in self.hist.values()])
-        for x in (self.live, QLabel("poll"), self.live_ms, self.win_s, clr):
+        for x in (self.live, self.live_ms, self.win_s, clr):
             ctrl.addWidget(x)
         ctrl.addStretch(1)
         right.addLayout(ctrl)
@@ -979,19 +1018,14 @@ class MainWindow(QMainWindow):
             plots = pg.GraphicsLayoutWidget()
             self.curves = {}
             first = None
-            for i, (k, t, unit) in enumerate((("angle", "Output angle", "°"), ("out_rpm", "Output speed", "rpm"),
-                                              ("iq", "Current Iq", "A"), ("temps", "Temperatures", "°C"))):
+            for i, (k, t, unit) in enumerate((("angle", "Angle", "°"), ("out_rpm", "Speed", "rpm"),
+                                              ("iq", "Current", "A"))):
                 p = plots.addPlot(row=i, col=0, title=t)
                 style_plot(p)
                 p.getAxis("left").enableAutoSIPrefix(False)
-                p.getAxis("left").setWidth(52)
+                p.getAxis("left").setWidth(48)
                 p.setLabel("left", unit)
-                if k == "temps":
-                    p.addLegend(offset=(10, 5))
-                    self.curves["temp"] = p.plot(pen=pg.mkPen(PLOT_COLORS[3], width=2), name="motor")
-                    self.curves["board_temp"] = p.plot(pen=pg.mkPen(PLOT_COLORS[4], width=2), name="MOS")
-                else:
-                    self.curves[k] = p.plot(pen=pg.mkPen(PLOT_COLORS[i], width=2))
+                self.curves[k] = p.plot(pen=pg.mkPen(PLOT_COLORS[i], width=2))
                 if first is None:
                     first = p
                 else:
@@ -1001,9 +1035,17 @@ class MainWindow(QMainWindow):
         except ImportError:
             self.curves = {}
             right.addWidget(QLabel("install python-pyqtgraph for live plots"), 1)
-        g.addLayout(right, 1)
+
+        split = QSplitter(Qt.Orientation.Horizontal)
+        split.addWidget(sc)
+        split.addWidget(right_w)
+        split.setStretchFactor(0, 0)
+        split.setStretchFactor(1, 1)
+        split.setSizes([420, 800])
+        split.setChildrenCollapsible(False)
+        self.drive_split = split
         self._update_preview()
-        return w
+        return split
 
     @staticmethod
     def _dspin(lo, hi, val, suffix) -> QDoubleSpinBox:
@@ -1027,7 +1069,11 @@ class MainWindow(QMainWindow):
 
     def _mode_changed(self, i: int, on: bool) -> None:
         if on:
+            for k in range(self.stack.count()):
+                self.stack.widget(k).setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred
+                                                   if k == i else QSizePolicy.Policy.Ignored)
             self.stack.setCurrentIndex(i)
+            self.stack.adjustSize()
             self._update_preview()
 
     def _frame_for(self, i: int) -> tuple[bytes, str]:
@@ -1062,17 +1108,16 @@ class MainWindow(QMainWindow):
             return
         on = self.motor is not None
         ok = on and not self.motor.link.read_only
-        for b in (self.btn_run, self.btn_jog_l, self.btn_jog_r, self.btn_recip):
+        for b in (self.btn_run, self.btn_jog_l, self.btn_jog_r, self.btn_recip, *getattr(self, "_quick_btns", [])):
             b.setEnabled(ok)
         self.btn_stop.setEnabled(on)
         self.btn_off.setEnabled(on)
         if not on:
             text, col = "Not connected.", COLORS["muted"]
         elif not ok:
-            text, col = ("🔒 Read-only: RUN and jog are locked. Tick 'Allow writes / motion' in the top bar to "
-                         "enable them. STOP and MOTOR OFF always work."), COLORS["warn"]
+            text, col = "🔒 Locked. Tick 'Allow writes / motion' at the top to run.", COLORS["warn"]
         else:
-            text, col = "Motion enabled. Esc = MOTOR OFF from anywhere in the app.", COLORS["ok"]
+            text, col = "Ready. Esc = motor off.", COLORS["ok"]
         self.motion_hint.setText(text)
         self.motion_hint.setStyleSheet(f"color:{col}")
 
@@ -1253,20 +1298,16 @@ class MainWindow(QMainWindow):
         torque = s.value_2a * kt if s.value_2a is not None and kt else None
         T = self.tiles
         T["angle"].set_value(s.angle)
-        T["angle"].set_sub(f"{s.angle / 360:+.3f} turns" if s.angle is not None else "")
+        T["angle"].set_sub(f"{s.angle / 360:+.2f} turns" if s.angle is not None else "")
         lim = self.lim_rpm.value()
         T["out_rpm"].set_value(out_rpm, "warn" if out_rpm is not None and abs(out_rpm) > 0.9 * lim else "normal")
-        T["out_rpm"].set_sub(f"{out_rpm * 6:+.1f} °/s" if out_rpm is not None else "")
-        T["rotor"].set_value(s.value_2b)
-        T["rotor"].set_sub(f"0x2B · ratio {r:g}")
+        T["out_rpm"].set_sub(f"rotor {s.value_2b:+.0f}" if s.value_2b is not None else "")
         rc = self._rated_current()
         iq_state = "normal"
         if s.value_2a is not None and rc:
             iq_state = "bad" if abs(s.value_2a) > rc else "warn" if abs(s.value_2a) > 0.5 * rc else "normal"
         T["iq"].set_value(s.value_2a, iq_state)
-        T["iq"].set_sub(f"0x2A · rated {rc:.2f} A" if rc else "0x2A")
-        T["torque"].set_value(torque)
-        T["torque"].set_sub(f"Iq × Kt_out {kt:g} Nm/A" if kt else "Kt_out not read")
+        T["iq"].set_sub(f"≈ {torque:+.2f} Nm" if torque is not None else "")
         pv = self.forms["protection"].read_values if "protection" in self.forms else {}
         lo, hi = pv.get("low_voltage"), pv.get("over_voltage")
         v = s.voltage
@@ -1274,33 +1315,26 @@ class MainWindow(QMainWindow):
         if v is not None and lo and hi:
             vstate = "bad" if v <= lo or v >= hi else "warn" if v < lo + 1 or v > hi - 3 else "ok"
         T["voltage"].set_value(v, vstate)
-        T["voltage"].set_sub(f"trip < {lo:g} / > {hi:g} V" if lo and hi else "")
+        T["voltage"].set_sub(f"{lo:g}–{hi:g} V" if lo and hi else "")
         for k in ("temp", "board_temp"):
             t = getattr(s, k)
             T[k].set_value(t, "idle" if t is None else "bad" if t >= 90 else "warn" if t >= 70 else "ok")
-        mv = self.forms["motor"].read_values if "motor" in self.forms else {}
-        if mv.get("overtemp_shutdown"):
-            T["temp"].set_sub(f"shutdown {mv['overtemp_shutdown']:g} °C")
-        T["board_temp"].set_sub("power stage")
-        for k, val in (("out_rpm", out_rpm), ("iq", s.value_2a), ("voltage", v), ("temp", s.temp),
-                       ("board_temp", s.board_temp)):
-            self.gauges[k].set_value(val)
         self.leds.set_active(set(s.errors))
-        unknown = [e for e in s.errors if e not in ERROR_BITS.values()]
-        if unknown:
-            self.statusBar().showMessage(f"unmapped error bits: {unknown}", 5000)
+        self.flags_card.setVisible(bool(s.errors))
+        self.fault_pill.set_state(f"{len(s.errors)} fault" + ("s" if len(s.errors) > 1 else "") if s.errors
+                                  else "no faults", "bad" if s.errors else "ok")
+        self.fault_pill.setToolTip("\n".join(s.errors) or "0x9A error state = 0")
         if s.brake_released is None:
             self.brake_pill.set_state("brake —", "idle")
         else:
-            self.brake_pill.set_state("brake released" if s.brake_released else "brake 0 (locked / none)",
+            self.brake_pill.set_state("brake released" if s.brake_released else "brake off",
                                       "warn" if s.brake_released else "idle")
+            self.brake_pill.setToolTip("0x9A DATA[3]: 1 = brake released, 0 = locked or no brake fitted")
         H = self.hist
         H["t"].append(s.t)
         H["angle"].append(s.angle or 0.0)
         H["out_rpm"].append(out_rpm or 0.0)
         H["iq"].append(s.value_2a or 0.0)
-        H["temp"].append(float(s.temp or 0))
-        H["board_temp"].append(float(s.board_temp or 0))
         if self.curves and H["t"]:
             t0 = H["t"][-1]
             xs = [t - t0 for t in H["t"]]
@@ -1365,6 +1399,16 @@ class MainWindow(QMainWindow):
             return
         name = BY_IDX[idx].name if idx in BY_IDX else f"idx 0x{idx:02X}"
         self.submit(self.motor.read_param, idx, ok=lambda v: self.log(f"{name} = {v}"))
+
+    def resizeEvent(self, ev) -> None:  # noqa: N802 - Qt API
+        super().resizeEvent(ev)
+        sp = getattr(self, "drive_split", None)
+        if sp is not None:                      # narrow window: plots go below the controls
+            narrow = self.width() < 1000
+            o = Qt.Orientation.Vertical if narrow else Qt.Orientation.Horizontal
+            if sp.orientation() != o:
+                sp.setOrientation(o)
+                sp.setSizes([330, 600] if narrow else [440, 900])
 
     def closeEvent(self, ev) -> None:  # noqa: N802 - Qt API
         self.live_timer.stop()

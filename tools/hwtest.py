@@ -54,4 +54,35 @@ elif STEP == "spin":
         print("MOTOR OFF sent")
     s = m.status1()
     print(f"after: {s.voltage} V, motor {s.temp} C, errors {s.errors or 'none'}, 9C {m.read_9c()}")
+elif STEP == "turn":
+    deg = float(sys.argv[4]) if len(sys.argv) > 4 else 360.0
+    out_rpm = float(sys.argv[5]) if len(sys.argv) > 5 else 10.0
+    sign = 1 if deg >= 0 else -1
+    start = m.angle()
+    limit_s = abs(deg) / (out_rpm * 6) * 2 + 1          # twice the expected time, then abort
+    print(f"turn {deg:+.0f} deg at {out_rpm} rpm output (torque cap 30%), start angle {start:.2f}")
+    t0, last = time.monotonic(), 0.0
+    try:
+        while True:
+            m.run_speed(sign * out_rpm * info.reduction_ratio, max_torque_pct=30)
+            ang = m.angle(); done = (ang - start) * sign; t = time.monotonic() - t0
+            if t - last >= 0.5:
+                c = m.read_9c(); st = m.status1(); last = t
+                print(f"{t:5.1f}s  {done:7.1f} deg  {c['speed_dps']:4d} dps  iq {c['iq']:5.2f} A  {st.temp}C  "
+                      f"{','.join(st.errors) or 'ok'}", flush=True)
+                if st.errors or abs(c["iq"]) > 4.0 or st.temp > 60:
+                    raise RuntimeError(f"abort: errors={st.errors} iq={c['iq']} temp={st.temp}")
+            if done >= abs(deg) - 1.0:
+                break
+            if t > limit_s:
+                raise RuntimeError("abort: took too long")
+            time.sleep(0.03)
+        m.stop()
+    finally:
+        m.motor_off(); time.sleep(0.2); m.motor_off()
+        print("MOTOR OFF sent")
+    time.sleep(0.3)
+    end = m.angle(); s = m.status1()
+    print(f"turned {end - start:+.2f} deg (start {start:.2f} -> end {end:.2f}), {s.temp} C, {s.voltage} V, "
+          f"errors {s.errors or 'none'}")
 m.link.close()

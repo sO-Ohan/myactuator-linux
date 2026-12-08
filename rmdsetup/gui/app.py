@@ -331,6 +331,9 @@ class MainWindow(QMainWindow):
             f.set_extended(self.info.extended)
         self.log(f"connected: {self.info.name} fw {self.info.firmware} ratio {self.info.reduction_ratio}")
         self._read_all()
+        if getattr(self, "auto_live", False):
+            self.tabs.setCurrentIndex(2)
+            self.live.setChecked(True)
 
     def _disconnect(self) -> None:
         self.live.setChecked(False)
@@ -890,7 +893,12 @@ def main(argv: list[str] | None = None) -> int:
     win = MainWindow(sim="--sim" in argv)
     if "--iface" in argv and argv.index("--iface") + 1 < len(argv):
         win.iface.setCurrentText(argv[argv.index("--iface") + 1])
+    if "--id" in argv and argv.index("--id") + 1 < len(argv):
+        win.mid.setValue(int(argv[argv.index("--id") + 1]))
     win.show()
+    if "--connect" in argv:          # connect (read-only unless writes are enabled) and start the live view
+        win.auto_live = True
+        QTimer.singleShot(300, win._toggle_connect)
     return app.exec()
 
 

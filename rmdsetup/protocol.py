@@ -496,6 +496,17 @@ class Motor:
         mt = max(0, min(255, int(max_torque_pct)))
         self.cmd(0xA2, mt, 0, 0, *struct.pack("<i", int(round(600 * rpm / self._ratio()))), wait=False)
 
+    def set_comm_timeout(self, ms: int) -> None:
+        """0xB3 (V4.4): if no CAN frame arrives for `ms`, the motor cuts its output (and locks the brake).
+        0 = off (factory default). The host must keep sending at least every `ms` while it is on."""
+        self.cmd(0xB3, 0, 0, 0, *struct.pack("<I", max(0, int(ms))))
+
+    def position_limits(self) -> tuple[float, float] | None:
+        """(lowest, highest) absolute angle the motor accepts for 0xA4/0xA8, from planning 0x1B/0x1A.
+        The firmware clamps targets outside this window. None if both are 0 (treated as not set)."""
+        hi, lo = self.read_param(0x1A), self.read_param(0x1B)
+        return None if not hi and not lo else (-abs(lo), abs(hi))
+
     def read_9c(self) -> dict:
         """0x9C (V4.4 doc): motor temp 1 °C, iq 0.01 A, output speed 1 dps, output angle 1° (int16)."""
         r = self.cmd(0x9C)

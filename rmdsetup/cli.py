@@ -72,6 +72,7 @@ def main(argv: list[str] | None = None) -> int:
     run = sub.add_parser("run", help="motion: current A | speed RPM | pos DEG RPM | inc DEG RPM")
     run.add_argument("mode", choices=["current", "speed", "pos", "inc"])
     run.add_argument("values", type=float, nargs="+")
+    run.add_argument("--force", action="store_true", help="send even if the target is outside the travel limit")
     sub.add_parser("off", help="motor off (0x80)")
     br = sub.add_parser("brake", help="holding brake: release (0x77) / lock (0x78)")
     br.add_argument("action", choices=["release", "lock"])
@@ -194,6 +195,12 @@ def _dispatch(a) -> int:  # noqa: C901 - flat command switch
             elif a.mode in ("pos", "inc"):
                 if len(v) < 2:
                     raise SystemExit("pos/inc need DEG and RPM")
+                lim = mot.position_limits()
+                target = v[0] if a.mode == "pos" else mot.angle() + v[0]
+                if lim and not lim[0] - 0.01 <= target <= lim[1] + 0.01 and not a.force:
+                    raise SystemExit(f"target {target:+.2f} deg is outside the motor travel limit "
+                                     f"{lim[0]:+g}..{lim[1]:+g} deg (planning 0x1A/0x1B); the motor would stop at "
+                                     f"the limit. Use --force to send anyway.")
                 (mot.run_position if a.mode == "pos" else mot.run_increment)(v[0], v[1])
         elif a.cmd == "off":
             mot.motor_off()

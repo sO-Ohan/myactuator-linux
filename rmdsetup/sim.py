@@ -158,7 +158,14 @@ class SimMotor:
         elif cmd in (0xA4, 0xA8):
             lim = struct.unpack_from("<H", d, 2)[0]
             val = struct.unpack_from("<i", d, 4)[0] / 100.0
-            self.target = ("pos" if cmd == 0xA4 else "inc", val if cmd == 0xA4 else self.angle + val, float(lim))
+            tgt = val if cmd == 0xA4 else self.angle + val
+            hi, lo = self.ram.get(0x1A, 0.0), self.ram.get(0x1B, 0.0)
+            if hi or lo:                      # like the real motor: clamp to the planning position limits
+                tgt = max(-lo, min(hi, tgt))
+            self.target = ("pos" if cmd == 0xA4 else "inc", tgt, float(lim))
+        elif cmd == 0xB3:                     # communication interruption protection time, ms (V4.4)
+            self.comm_timeout_ms = struct.unpack_from("<I", d, 4)[0]
+            rep[:] = d
         elif cmd == 0xB2:
             rep[4:8] = struct.pack("<I", self.firmware)
         elif cmd == 0xB5:

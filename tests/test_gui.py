@@ -86,8 +86,39 @@ def test_gui_session(app, monkeypatch, tmp_path):
     errors.clear()
     app.processEvents()
     assert not any(f.data[0] == 0xA2 for f in tr.sent[n:])
+    w.lim_rpm.setValue(30)
+
+    # motor watchdog 0xB3 was armed when writes were allowed
+    assert wait_until(app, lambda: getattr(sim, "comm_timeout_ms", None) == 500), errors
+
+    # travel limit: the motor clamps at +-180, so the GUI refuses 431 deg and sends no A4
+    w.forms["planning"].read_values.update(max_pos_angle=180.0, min_neg_angle=180.0)
+    w.mode_group.button(1).setChecked(True)
+    w.sp_pos.setValue(431)
+    n = len(tr.sent)
+    w._run()
+    assert errors and "travel limit" in errors[-1]
+    errors.clear()
+    app.processEvents()
+    assert not any(f.data[0] == 0xA4 for f in tr.sent[n:])
+    w.sp_pos.setValue(90)
+    w._run()
+    assert wait_until(app, lambda: any(f.data[0] == 0xA4 for f in tr.sent[n:])), errors
+
+    # fail-safe: a fault flag while armed and moved -> MOTOR OFF + banner
+    sim.errors = 0x0002
+    n = len(tr.sent)
+    assert wait_until(app, lambda: w.banner.isVisible()), errors
+    assert wait_until(app, lambda: any(f.data[0] == 0x80 for f in tr.sent[n:])), errors
+    assert "motor stall" in w.banner.text()
+    sim.errors = 0
     w._motor_off()
     w.live.setChecked(False)
+
+    # unticking writes: watchdog back to 0, read-only again
+    w.allow_writes.setChecked(False)
+    assert wait_until(app, lambda: sim.comm_timeout_ms == 0 and w.motor.link.read_only), errors
+    w.allow_writes.setChecked(True)
 
     # calibration
     w._calibrate()

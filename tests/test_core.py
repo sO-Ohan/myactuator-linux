@@ -319,3 +319,16 @@ def test_info_save_capture_format():
     assert [f[0] for f in tx] == [0xC0, 0xB5, 0xB5, 0xB5, 0xC0, 0xC0, 0xC1]
     assert struct.unpack_from("<f", tx[5], 4)[0] == 36.0 and tx[5][2] == 0x03   # reduction ratio
     assert [f[1:3] for f in tx[1:4]] == [b"\x00\x01", b"\x00\x02", b"\x00\x03"]  # B5 00 part = name write
+
+
+def test_comm_timeout_and_position_limits():
+    t, m = make()
+    m.set_comm_timeout(500)
+    assert t.sent[-1].data == bytes([0xB3, 0, 0, 0]) + struct.pack("<I", 500)
+    assert t.motors[0].comm_timeout_ms == 500
+    assert m.position_limits() is None                      # sim default 0/0 = not set
+    m.write_param(0x1A, 180); m.write_param(0x1B, 180)
+    assert m.position_limits() == (-180.0, 180.0)
+    m.read_info()
+    m.run_position(431, 360)                                # sim clamps like the real motor
+    assert t.motors[0].target[1] == 180.0

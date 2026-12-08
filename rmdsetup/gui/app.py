@@ -26,6 +26,13 @@ from .theme import COLORS, PLOT_COLORS, apply_theme, style_plot
 from .widgets import ArcGauge, LedPanel, Pill, ValueTile
 
 RISKY_COLOR = "#f0a020"
+
+
+def log_path() -> Path:
+    import os
+    base = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
+    return base / "rmdsetup" / "gui.log"
+
 MONO = QFont("JetBrains Mono")
 MONO.setStyleHint(QFont.StyleHint.Monospace)
 
@@ -187,6 +194,10 @@ class MainWindow(QMainWindow):
         self.last_status: Status | None = None
         self._jog_dir = 0
         self._moved = False
+        self._tripped = False
+        self._fails = 0
+        self._last_ok = 0.0
+        self._hb_busy = False
         self._poll_times: deque = deque(maxlen=20)
 
         central = QWidget()
@@ -197,6 +208,12 @@ class MainWindow(QMainWindow):
         hdr = self._build_header()
         hdr.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         root.addWidget(hdr)
+        self.banner = QLabel("")
+        self.banner.setWordWrap(True)
+        self.banner.setStyleSheet(f"background:{COLORS['bad']}; color:white; font-weight:bold; padding:8px 12px;"
+                                  f" border-radius:8px;")
+        self.banner.setVisible(False)
+        root.addWidget(self.banner)
         self.tabs = QTabWidget()
         self.tabs.addTab(self._scroll(self._build_basic()), "Motor && encoder")
         self.tabs.addTab(self._scroll(self._build_advanced()), "Parameters")
@@ -226,6 +243,8 @@ class MainWindow(QMainWindow):
         self.jog_timer = QTimer(self)
         self.jog_timer.setInterval(100)
         self.jog_timer.timeout.connect(self._jog_send)
+        self.hb_timer = QTimer(self)
+        self.hb_timer.timeout.connect(self._heartbeat)
         for key, fn in ((Qt.Key.Key_Escape, self._motor_off), (Qt.Key.Key_F5, self._run), (Qt.Key.Key_F6, self._stop)):
             sc = QShortcut(QKeySequence(key), self)
             sc.setContext(Qt.ShortcutContext.ApplicationShortcut)
@@ -268,6 +287,13 @@ class MainWindow(QMainWindow):
 
     def log(self, text: str) -> None:
         self.console.appendPlainText(f"{time.strftime('%H:%M:%S')} {text}")
+        try:
+            p = log_path()
+            p.parent.mkdir(parents=True, exist_ok=True)
+            with p.open("a") as f:
+                f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {text}\n")
+        except OSError:
+            pass
 
     def _need_motor(self) -> bool:
         if not self.motor:
@@ -381,12 +407,15 @@ class MainWindow(QMainWindow):
             f.set_extended(self.info.extended)
         self.log(f"connected: {self.info.name} fw {self.info.firmware} ratio {self.info.reduction_ratio}")
         self._read_all()
+        self._arm()
         if getattr(self, "auto_live", False):
             self.tabs.setCurrentIndex(2)
             self.live.setChecked(True)
 
     def _disconnect(self) -> None:
         self.live.setChecked(False)
+        if self._armed():
+            self._disarm()                      # queued before the close below (single worker, FIFO)
         self._recip_stop()
         self.autostop_timer.stop()
         self._jog_halt()
@@ -424,7 +453,11 @@ class MainWindow(QMainWindow):
             self.allow_writes.setChecked(False)
             return
         if self.motor:
-            self.motor.link.read_only = not on
+            if on:
+                self.motor.link.read_only = False
+                self._arm()
+            else:
+                self._disarm()
         self._show_mode()
 
     def _show_mode(self) -> None:
@@ -862,6 +895,8 @@ class MainWindow(QMainWindow):
         self.sp_pos = self._dspin(-1e6, 1e6, 0, " °")
         self.sp_speed = self._dspin(0.1, 1000, 10, " rpm")
         f.addRow("Go to angle", self.sp_pos)
+        self.lim_lbl_pos = note("")
+        f.addRow(self.lim_lbl_pos)
         f.addRow("Speed", self.sp_speed)
         q = QHBoxLayout()
         for text, deg in (("0°", None), ("−90°", -90.0), ("+90°", 90.0), ("+360°", 360.0)):
@@ -879,6 +914,8 @@ class MainWindow(QMainWindow):
         self.sp_inc = self._dspin(-1e6, 1e6, 90, " °")
         self.sp_inc_speed = self._dspin(0.1, 1000, 10, " rpm")
         f.addRow("Move by", self.sp_inc)
+        self.lim_lbl_inc = note("")
+        f.addRow(self.lim_lbl_inc)
         f.addRow("Speed", self.sp_inc_speed)
         self.stack.addWidget(p)
 
@@ -943,6 +980,32 @@ class MainWindow(QMainWindow):
         f.addRow(note("0 s = no auto-stop. Commands over the max are refused. Position modes have no torque "
                       "limit (stall current applies)."))
         left.addWidget(self._section("Limits && auto-stop", body))
+
+        body = QWidget()
+        f = QFormLayout(body)
+        self.fs_comm = QSpinBox()
+        self.fs_comm.setRange(0, 10000)
+        self.fs_comm.setValue(500)
+        self.fs_comm.setSuffix(" ms")
+        self.fs_comm.setToolTip("0xB3: the motor itself cuts output if it hears nothing for this long "
+                                "(app crash, cable pulled). 0 = off. Set while writes are allowed, reset to 0 after.")
+        self.fs_faults = QCheckBox("on any fault flag")
+        self.fs_faults.setChecked(True)
+        self.fs_cur = self._dspin(0.1, 100, 5.0, " A")
+        self.fs_temp = QSpinBox()
+        self.fs_temp.setRange(30, 120)
+        self.fs_temp.setValue(70)
+        self.fs_temp.setSuffix(" °C")
+        self.fs_lost = QCheckBox("when 3 polls in a row get no reply")
+        self.fs_lost.setChecked(True)
+        f.addRow("Motor watchdog (0xB3)", self.fs_comm)
+        f.addRow("Motor OFF", self.fs_faults)
+        f.addRow("Motor OFF above current", self.fs_cur)
+        f.addRow("Motor OFF above temp", self.fs_temp)
+        f.addRow("Motor OFF", self.fs_lost)
+        f.addRow(note("Active while 'Allow writes / motion' is ticked. Unticking it turns a moved motor OFF "
+                      "and switches the motor watchdog back off."))
+        left.addWidget(self._section("Fail-safe", body))
 
         body = QWidget()
         bv = QVBoxLayout(body)
@@ -1102,6 +1165,12 @@ class MainWindow(QMainWindow):
         d, text = self._frame_for(self.mode_group.checkedId())
         mid = self.motor.motor_id if self.motor else self.mid.value()
         self.preview.setText(f"TX 0x{0x140 + mid:03X}  {d.hex(' ')}\n{text}")
+        lim = self._pos_limits()
+        t = (f"Motor travel limit {lim[0]:+g}° … {lim[1]:+g}° (Parameters → Planning). Targets outside are "
+             f"clamped by the motor, so this GUI refuses them.") if lim else "Motor travel limit: not set (0/0)."
+        for lab in (getattr(self, "lim_lbl_pos", None), getattr(self, "lim_lbl_inc", None)):
+            if lab is not None:
+                lab.setText(t)
 
     def _update_motion_enabled(self) -> None:
         if not hasattr(self, "btn_run"):
@@ -1129,6 +1198,100 @@ class MainWindow(QMainWindow):
             return False
         return True
 
+    def _pos_limits(self) -> tuple[float, float] | None:
+        pv = self.forms["planning"].read_values if "planning" in self.forms else {}
+        hi, lo = pv.get("max_pos_angle"), pv.get("min_neg_angle")
+        if not hi and not lo:
+            return None
+        return -abs(lo or 0.0), abs(hi or 0.0)
+
+    def _check_target(self, target: float | None) -> bool:
+        lim = self._pos_limits()
+        if target is None or lim is None or lim[0] - 0.01 <= target <= lim[1] + 0.01:
+            return True
+        self.error(f"Target {target:+.1f}° is outside this motor's travel limit ({lim[0]:+g}° … {lim[1]:+g}°).\n"
+                   f"The motor would stop at the limit. To allow more travel, change 'Max Positive / Min Negative "
+                   f"Position' in Parameters → Planning (saved to flash).")
+        return False
+
+    def _current_angle(self) -> float | None:
+        return self.last_status.angle if self.last_status is not None else None
+
+    def _trip(self, reason: str) -> None:
+        if self._tripped:
+            return
+        self._tripped = True
+        self._motor_off()
+        self.banner.setText(f"⚠ FAIL-SAFE: motor turned OFF ({reason}). Fix the cause, then RUN again.")
+        self.banner.setVisible(True)
+        self.log(f"FAIL-SAFE TRIP: {reason}")
+
+    def _clear_trip(self) -> None:
+        self._tripped = False
+        self.banner.setVisible(False)
+
+    def _armed(self) -> bool:
+        return self.motor is not None and not self.motor.link.read_only
+
+    def _arm(self) -> None:
+        if not self._armed():
+            return
+        ms = self.fs_comm.value()
+        if ms:
+            self.submit(self.motor.set_comm_timeout, ms,
+                        ok=lambda _: self.log(f"motor watchdog 0xB3 on: output cut after {ms} ms without CAN"))
+            self.hb_timer.start(max(40, min(200, ms // 4)))
+
+    def _disarm(self, then=None) -> None:
+        """Motor OFF if we moved it, motor watchdog back to 0 (factory), then read-only."""
+        self.hb_timer.stop()
+        self.autostop_timer.stop()
+        self.recip_timer.stop()
+        self._jog_halt()
+        m, moved = self.motor, self._moved
+        if m is None:
+            return
+
+        def do():
+            if moved:
+                m.motor_off()
+            if self.fs_comm.value():
+                m.set_comm_timeout(0)
+            m.link.read_only = True
+
+        def ok(_):
+            self._moved = False
+            self.log("writes off: " + ("motor OFF, " if moved else "") + "watchdog off, read-only")
+            self._update_motion_enabled()
+            if then:
+                then()
+        self.submit(do, ok=ok)
+
+    def _heartbeat(self) -> None:
+        """Keeps the motor watchdog fed (and detects a dead link) even when the live view is off."""
+        if not self._armed() or self._hb_busy or time.monotonic() - self._last_ok < self.hb_timer.interval() / 1000:
+            return
+        self._hb_busy = True
+
+        def ok(_):
+            self._hb_busy = False
+            self._comm_ok()
+
+        def err(msg):
+            self._hb_busy = False
+            self._comm_fail(msg)
+        self.submit(self.motor.status1, ok=ok, err=err)
+
+    def _comm_ok(self) -> None:
+        self._fails = 0
+        self._last_ok = time.monotonic()
+
+    def _comm_fail(self, msg: str) -> None:
+        self._fails += 1
+        self.statusBar().showMessage(f"no reply ({self._fails}): {msg}", 3000)
+        if self._fails >= 3 and self._armed() and self.fs_lost.isChecked() and self._moved:
+            self._trip("communication lost")
+
     def _check_speed(self, rpm: float) -> bool:
         if abs(rpm) > self.lim_rpm.value():
             self.error(f"{abs(rpm):g} rpm is above the GUI safety limit ({self.lim_rpm.value():g} rpm).")
@@ -1140,6 +1303,12 @@ class MainWindow(QMainWindow):
             return
         m, r, i = self.motor, self._ratio(), self.mode_group.checkedId()
         d, text = self._frame_for(i)
+        if i == 1 and not self._check_target(self.sp_pos.value()):
+            return
+        if i == 2 and self._current_angle() is not None and \
+                not self._check_target(self._current_angle() + self.sp_inc.value()):
+            return
+        self._clear_trip()
         self.autostop_timer.stop()
         if i == 0:
             rpm = self.sp_rpm.value()
@@ -1208,6 +1377,7 @@ class MainWindow(QMainWindow):
     def _jog_start(self, direction: int) -> None:
         if not self._motion_allowed() or not self._check_speed(self.sp_jog.value()):
             return
+        self._clear_trip()
         self._jog_dir, self._jog_t0, self._jog_busy = direction, time.monotonic(), False
         self._moved = True
         self._jog_send()
@@ -1250,6 +1420,9 @@ class MainWindow(QMainWindow):
             return
         if not (self._check_speed(self.r_spd1.value()) and self._check_speed(self.r_spd2.value())):
             return
+        if not (self._check_target(self.r_pos1.value()) and self._check_target(self.r_pos2.value())):
+            return
+        self._clear_trip()
         self._recip_phase = 0
         self._moved = True
         self._recip_step()
@@ -1284,11 +1457,12 @@ class MainWindow(QMainWindow):
         def ok(s: Status):
             self._live_busy = False
             self._poll_times.append(time.monotonic())
+            self._comm_ok()
             self._show_status(s)
 
         def err(msg):
             self._live_busy = False
-            self.statusBar().showMessage(f"live: {msg}", 3000)
+            self._comm_fail(msg)
         self.submit(self.motor.live, ok=ok, err=err)
 
     def _show_status(self, s: Status) -> None:
@@ -1321,6 +1495,13 @@ class MainWindow(QMainWindow):
             T[k].set_value(t, "idle" if t is None else "bad" if t >= 90 else "warn" if t >= 70 else "ok")
         self.leds.set_active(set(s.errors))
         self.flags_card.setVisible(bool(s.errors))
+        if self._armed() and self._moved and not self._tripped:
+            if self.fs_faults.isChecked() and s.errors:
+                self._trip("fault: " + ", ".join(s.errors))
+            elif s.value_2a is not None and abs(s.value_2a) > self.fs_cur.value():
+                self._trip(f"current {s.value_2a:+.2f} A > {self.fs_cur.value():g} A")
+            elif max(s.temp or 0, s.board_temp or 0) >= self.fs_temp.value():
+                self._trip(f"temperature {max(s.temp or 0, s.board_temp or 0)} °C ≥ {self.fs_temp.value()} °C")
         self.fault_pill.set_state(f"{len(s.errors)} fault" + ("s" if len(s.errors) > 1 else "") if s.errors
                                   else "no faults", "bad" if s.errors else "ok")
         self.fault_pill.setToolTip("\n".join(s.errors) or "0x9A error state = 0")
@@ -1417,8 +1598,11 @@ class MainWindow(QMainWindow):
         self.jog_timer.stop()
         if self.motor:
             try:
+                self.hb_timer.stop()
                 if self._moved:          # never leave a motor running behind a closed window
                     self.motor.motor_off()
+                if not self.motor.link.read_only and self.fs_comm.value():
+                    self.motor.set_comm_timeout(0)
                 self.motor.link.close()
             except Exception:  # noqa: BLE001
                 pass

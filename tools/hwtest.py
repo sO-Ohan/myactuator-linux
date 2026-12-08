@@ -85,4 +85,28 @@ elif STEP == "turn":
     end = m.angle(); s = m.status1()
     print(f"turned {end - start:+.2f} deg (start {start:.2f} -> end {end:.2f}), {s.temp} C, {s.voltage} V, "
           f"errors {s.errors or 'none'}")
+elif STEP == "watchdog":
+    ms = int(sys.argv[4]) if len(sys.argv) > 4 else 500
+    m.set_comm_timeout(ms)
+    print(f"0xB3 watchdog set to {ms} ms (motor echoed the frame)")
+    try:
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < 2.0:                    # feed it: command + poll every 50 ms
+            m.run_speed(5 * info.reduction_ratio, max_torque_pct=30)
+            time.sleep(0.05)
+        a1, c1 = m.angle(), m.read_9c()
+        print(f"running: angle {a1:.2f}, speed {c1['speed_dps']} dps -> going silent for 1.5 s")
+        time.sleep(1.5)                                       # NO frames at all
+        a2, c2 = m.angle(), m.read_9c()
+        time.sleep(0.5)
+        a3, c3 = m.angle(), m.read_9c()
+        moved = a2 - a1
+        print(f"after silence: moved {moved:.1f} deg in 1.5 s (would be ~45 deg if still running), "
+              f"speed {c2['speed_dps']} -> {c3['speed_dps']} dps, angle drift next 0.5 s {a3 - a2:+.2f}")
+        print("WATCHDOG OK: motor cut output" if abs(moved) < 30 and abs(c3['speed_dps']) <= 2 and abs(a3 - a2) < 2
+              else "WATCHDOG DID NOT CUT")
+    finally:
+        m.set_comm_timeout(0)
+        m.motor_off()
+        print("watchdog back to 0, MOTOR OFF")
 m.link.close()

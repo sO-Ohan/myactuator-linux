@@ -25,10 +25,12 @@ def find_spec(name: str | None) -> dict | None:
     """Best datasheet entry for a motor name read from 0xB5 (e.g. 'RMD-X4-P36-36')."""
     if not name:
         return None
-    n = _norm(name if name.upper().startswith("RMD") else "RMD" + name)
-    cands = [m for m in _models() if _norm(m.get("model", "")).startswith(n)]
+    n0 = _norm(name)
+    keys = {n0, n0 if n0.startswith("RMD") else "RMD" + n0}
+    cands = [m for m in _models() if any(_norm(m.get("model", "")).startswith(k) for k in keys)]
     if not cands:
-        cands = [m for m in _models() if n.startswith(_norm(m.get("model", ""))) and len(_norm(m["model"])) > 5]
+        cands = [m for m in _models() if any(k.startswith(_norm(m.get("model", ""))) for k in keys)
+                 and len(_norm(m["model"])) > 5]
     if not cands:
         return None
     # prefer the plain variant (shortest name, e.g. ...-E over ...-E-L) and entries with more fields filled

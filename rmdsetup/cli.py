@@ -182,7 +182,7 @@ def _dispatch(a) -> int:  # noqa: C901 - flat command switch
         elif a.cmd == "monitor":
             while True:
                 s = mot.live()
-                print(f"angle {s.angle:10.2f}°  2B {s.value_2b:9.3f}  2A {s.value_2a:9.3f}  {s.voltage:5.1f} V  "
+                print(f"angle {s.angle:10.2f}°  rotor {s.value_2b:8.1f} rpm  iq {s.value_2a:6.2f} A  {s.voltage:5.1f} V  "
                       f"T {s.temp}/{s.board_temp} °C  {', '.join(s.errors) or 'ok'}", flush=True)
                 time.sleep(1 / a.hz)
         elif a.cmd == "run":

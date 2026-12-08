@@ -490,8 +490,17 @@ class Motor:
     def brake_lock(self) -> None:
         self.cmd(0x78)
 
-    def run_speed(self, rpm: float) -> None:
-        self.cmd(0xA2, 0, 0, 0, *struct.pack("<i", int(round(600 * rpm / self._ratio()))), wait=False)
+    def run_speed(self, rpm: float, max_torque_pct: int = 0) -> None:
+        """0xA2. rpm = rotor rpm (vendor scaling, output = rpm / ratio). max_torque_pct: DATA[1], torque current
+        limit in % of rated current (V4.4 doc); 0 = no extra limit (motor stall current applies, vendor default)."""
+        mt = max(0, min(255, int(max_torque_pct)))
+        self.cmd(0xA2, mt, 0, 0, *struct.pack("<i", int(round(600 * rpm / self._ratio()))), wait=False)
+
+    def read_9c(self) -> dict:
+        """0x9C (V4.4 doc): motor temp 1 °C, iq 0.01 A, output speed 1 dps, output angle 1° (int16)."""
+        r = self.cmd(0x9C)
+        return {"temp": struct.unpack_from("b", r, 1)[0], "iq": struct.unpack_from("<h", r, 2)[0] / 100,
+                "speed_dps": struct.unpack_from("<h", r, 4)[0], "deg": struct.unpack_from("<h", r, 6)[0]}
 
     def _pos(self, cmd: int, deg: float, rpm: float) -> None:
         spd = max(0, min(0xFFFF, int(round(6 * rpm / self._ratio()))))

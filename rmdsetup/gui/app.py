@@ -696,7 +696,7 @@ class MainWindow(QMainWindow):
         st = QGroupBox("Status")
         f3 = QFormLayout(st)
         self.st = {}
-        for k, t in (("angle", "Angle (°)"), ("value_2b", "Live 0x2B (speed?)"), ("value_2a", "Live 0x2A (current?)"),
+        for k, t in (("angle", "Angle (°)"), ("value_2b", "Rotor speed (rpm, 0x2B)"), ("value_2a", "Iq current (A, 0x2A)"),
                      ("voltage", "Bus voltage (V)"), ("temp", "Motor temp (°C)"), ("board_temp", "MOS temp (°C)"),
                      ("brake_released", "Brake released"),
                      ("errors", "Errors")):
@@ -721,7 +721,7 @@ class MainWindow(QMainWindow):
             pg.setConfigOptions(antialias=True)
             plots = pg.GraphicsLayoutWidget()
             self.curves = {}
-            for i, (k, t) in enumerate((("angle", "Angle (°)"), ("v2b", "0x2B"), ("v2a", "0x2A"))):
+            for i, (k, t) in enumerate((("angle", "Angle (°)"), ("v2b", "Rotor rpm"), ("v2a", "Iq (A)"))):
                 p = plots.addPlot(row=i, col=0, title=t)
                 p.showGrid(x=True, y=True, alpha=0.3)
                 self.curves[k] = p.plot(pen=pg.mkPen(width=2))

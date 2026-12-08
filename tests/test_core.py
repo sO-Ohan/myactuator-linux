@@ -8,7 +8,7 @@ import time
 
 import pytest
 
-from rmdsetup.params import BY_KEY, GROUP_ORDER, PARAMS, decode_errors
+from rmdsetup.params import BY_IDX, BY_KEY, GROUP_ORDER, PARAMS, decode_errors
 from rmdsetup.protocol import CanLink, Motor, MotorError, NoReply, modbus_crc, scan
 from rmdsetup.sim import SimMotor, SimTransport
 from rmdsetup.transports.base import CanFrame
@@ -41,7 +41,8 @@ def test_info_and_groups():
     t, m = make()
     info = m.read_info()
     assert info.name == "X4-36V4" and info.firmware == 20250704 and info.reduction_ratio == 36
-    assert info.calibrated is True and not info.extended
+    assert info.calibrated is None and not info.extended
+    assert not any(f.data[0] == 0x19 for f in t.sent)  # connect sends no vendor-private 0x19
     pid = m.read_group("pid")
     assert pid["cur_kp"] == pytest.approx(0.3)
     assert "outencoder" not in m.read_group("encoder")
@@ -271,3 +272,50 @@ def test_cli_against_sim_on_vcan0():
     finally:
         sim.terminate()
         sim.wait(5)
+
+
+def test_read_only_guard():
+    from rmdsetup.protocol import ReadOnlyError, _is_read
+    t, m = make()
+    m.link.read_only = True
+    m.read_info(); m.read_all(); m.live()                    # everything the GUI does on connect + live view
+    n = len(t.sent)
+    for fn in (lambda: m.write_param(0x13, 40), m.save_flash, m.c2, m.reboot, m.calibrate, m.set_zero_here,
+               lambda: m.change_id(5), lambda: m.run_speed(10), lambda: m.run_current(0.1), m.brake_release,
+               lambda: m.write_name("x"), lambda: m.cmd(0x19, 1), lambda: m.cmd(0xC0, 0, 0x13, 1, 1)):
+        with pytest.raises(ReadOnlyError):
+            fn()
+    assert all(_is_read(f.data) for f in t.sent[n:])         # only reads reached the bus
+    n = len(t.sent)
+    m.motor_off(); m.stop()                                  # safety commands always pass
+    assert [f.data[0] for f in t.sent[n:]] == [0x80, 0x81]
+    assert not _is_read(bytes([0x9A, 1])) and _is_read(bytes([0xC0, 0, 0x0C, 1]))
+
+
+# ---------------------------------------------------------------- byte-exact vs real vendor captures (PCAN-View)
+def _trc_frames(name, can_id):
+    out = []
+    for line in open(os.path.join(os.path.dirname(__file__), "data", name)):
+        p = line.split()
+        if len(p) >= 13 and p[0].endswith(")") and int(p[3], 16) == can_id:
+            out.append(bytes.fromhex("".join(p[5:13])))
+    return out
+
+
+def test_pid_save_matches_vendor_capture():
+    tx = _trc_frames("PID.trc", 0x143)
+    vals = {BY_IDX[f[2]].key: struct.unpack_from("<f", f, 4)[0] for f in tx if f[0] == 0xC0}
+    t, m = make(ids=(3,))
+    m.write_group("pid", vals, only_changed=False, backup=False)
+    from rmdsetup.protocol import _is_read
+    assert [f.data for f in t.sent if not _is_read(f.data)] == tx
+    # every write reply in the capture is an exact echo, which is what CanLink matches on
+    rx = _trc_frames("PID.trc", 0x243)
+    assert rx == tx
+
+
+def test_info_save_capture_format():
+    tx = _trc_frames("MI.trc", 0x143)
+    assert [f[0] for f in tx] == [0xC0, 0xB5, 0xB5, 0xB5, 0xC0, 0xC0, 0xC1]
+    assert struct.unpack_from("<f", tx[5], 4)[0] == 36.0 and tx[5][2] == 0x03   # reduction ratio
+    assert [f[1:3] for f in tx[1:4]] == [b"\x00\x01", b"\x00\x02", b"\x00\x03"]  # B5 00 part = name write

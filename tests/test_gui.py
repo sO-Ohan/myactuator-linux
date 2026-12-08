@@ -36,8 +36,18 @@ def test_gui_session(app, monkeypatch, tmp_path):
     monkeypatch.setattr(w, "error", lambda m: errors.append(m))
     w.show()
     assert w.iface.currentText() == "sim"
+    assert w.mode_label.text() == "READ-ONLY"
     w._toggle_connect()
     assert wait_until(app, lambda: w.motor is not None), errors
+    assert w.motor.link.read_only
+
+    # read-only: a save is refused before anything is sent
+    w.forms["protection"].edits["over_voltage"].setText("47")
+    w._save_group("protection")
+    assert wait_until(app, lambda: any("read-only" in e for e in errors)), errors
+    errors.clear()
+    w.allow_writes.setChecked(True)
+    assert not w.motor.link.read_only and w.mode_label.text() == "WRITES ENABLED"
     assert w.info_labels["name"].text() == "X4-36V4"
     assert wait_until(app, lambda: w.forms["protection"].read_values), errors
     assert w.forms["protection"].edits["over_voltage"].text() == "52"

@@ -21,7 +21,6 @@ from .transports.base import CanFrame, Transport, TransportError
 
 log = logging.getLogger(__name__)
 
-READ_CMDS = {0x92, 0x9A, 0x9C, 0x9D, 0xB2, 0x19}
 
 
 class MotorError(Exception):
@@ -61,10 +60,31 @@ class Link:
         if self.trace:
             self.trace(direction, data)
 
+    #: when True, every frame that is not on the read whitelist is refused before it is sent
+    read_only: bool = False
+
+    def _guard(self, data: bytes) -> None:
+        # 0x80 motor off / 0x81 stop are always allowed: they can only make the motor safer
+        if self.read_only and not _is_read(data) and not (data[0] in (0x80, 0x81) and not any(data[1:])):
+            raise ReadOnlyError(f"read-only mode: refused {data.hex(' ')} (enable writes first)")
+
 
 def _is_read(d: bytes) -> bool:
-    return d[0] in READ_CMDS and not (d[0] == 0x19 and d[1] == 1) or (d[0] == 0xC0 and d[3] == 1) or \
-        (d[0] == 0xB5 and d[1] == 1)
+    """Strict whitelist of frames that only read. Anything else is a write, a motion or unknown."""
+    d = bytes(d).ljust(8, b"\0")
+    if d[0] in (0x92, 0x9A, 0x9C, 0x9D, 0xB2):          # documented status/angle/firmware reads
+        return not any(d[1:])
+    if d[0] == 0xC0:                                     # C0 00 idx 01 00 00 00 00 (vendor getter)
+        return d[1] == 0 and d[3] == 1 and not any(d[4:])
+    if d[0] == 0xB5:                                     # B5 01 part: read motor name
+        return d[1] == 1 and 1 <= d[2] <= 3 and not any(d[3:])
+    if d[0] == 0x19:                                     # 19 00: calibration state poll (19 01 STARTS calibration)
+        return not any(d[1:])
+    return False
+
+
+class ReadOnlyError(MotorError):
+    """A non-read frame was refused because the link is in read-only mode."""
 
 
 def _matches(req: bytes, rep: bytes) -> bool:
@@ -88,6 +108,7 @@ class CanLink(Link):
     def request(self, data: bytes, wait: bool = True, timeout: float | None = None,
                 reply_id: int | None = None) -> bytes | None:
         data = bytes(data).ljust(8, b"\0")
+        self._guard(data)
         tries = 1 + (self.read_retries if _is_read(data) else 0)
         rid = 0x240 + (reply_id if reply_id is not None else self.motor_id)
         with self.lock:
@@ -131,6 +152,7 @@ class Rs485Link(Link):
     def request(self, data: bytes, wait: bool = True, timeout: float | None = None,
                 reply_id: int | None = None) -> bytes | None:
         data = bytes(data).ljust(8, b"\0")
+        self._guard(data)
         pkt = self._packet(data)
         rid = reply_id if reply_id is not None else self.motor_id
         with self.lock:
@@ -286,9 +308,10 @@ class Motor:
         info.reduction_ratio = self.read_param(0x03)
         try:
             info.angle = self.angle()
-            info.calibrated = self.calibration_state() == 1
         except NoReply:
             pass
+        # calibration state (0x19 00) is not read here: it is a vendor-private command the vendor app only
+        # sends during calibration; connect sticks to commands the vendor app itself sends on connect.
         self.info = info
         return info
 
@@ -493,4 +516,4 @@ def scan(transport: Transport, ids=range(1, 33), timeout: float = 0.03) -> list[
 
 
 __all__ = ["Motor", "MotorInfo", "Status", "CanLink", "Rs485Link", "open_link", "open_transport", "scan",
-           "MotorError", "NoReply", "modbus_crc", "PARAMS", "backup_dir"]
+           "MotorError", "NoReply", "ReadOnlyError", "modbus_crc", "PARAMS", "backup_dir"]

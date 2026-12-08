@@ -38,6 +38,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="socketcan:<if> | usbcanz[:n] | rs485:<port> | sim (default socketcan:can0)")
     ap.add_argument("--id", type=int, default=1, help="motor ID (default 1)")
     ap.add_argument("-v", "--verbose", action="count", default=0)
+    ap.add_argument("--read-only", action="store_true",
+                    help="refuse every non-read frame before it is sent (motor off/stop still allowed)")
     ap.add_argument("--version", action="version", version=__version__)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
@@ -122,6 +124,7 @@ def _dispatch(a) -> int:  # noqa: C901 - flat command switch
         return _bridge(a)
 
     link = open_link(a.iface, a.id)
+    link.read_only = a.read_only
     if a.verbose:
         link.trace = lambda d, b: print(f"  {d} {b.hex(' ')}", file=sys.stderr)
     mot = Motor(link)

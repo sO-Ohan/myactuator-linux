@@ -189,6 +189,7 @@ class MainWindow(QMainWindow):
         root.addWidget(self.tabs)
         self.setCentralWidget(central)
         self.statusBar().showMessage("not connected")
+        self._show_mode()
         self._set_connected(False)
         quit_act = QAction("Quit", self)
         quit_act.setShortcut("Ctrl+Q")
@@ -264,9 +265,14 @@ class MainWindow(QMainWindow):
         self.unlock = QCheckBox("Unlock risky edits")
         self.unlock.setStyleSheet(f"color:{RISKY_COLOR}")
         self.unlock.toggled.connect(self._unlock_changed)
+        self.allow_writes = QCheckBox("Allow writes / motion")
+        self.allow_writes.setToolTip("Off = read-only: only read commands are sent (MOTOR OFF/stop always allowed).")
+        self.allow_writes.setStyleSheet(f"color:{RISKY_COLOR}")
+        self.allow_writes.toggled.connect(self._writes_changed)
+        self.mode_label = QLabel()
         self.conn_label = QLabel("disconnected")
         for w in (QLabel("Interface"), self.iface, refresh, QLabel("Motor ID"), self.mid, self.btn_connect,
-                  self.btn_scan, self.unlock):
+                  self.btn_scan, self.allow_writes, self.unlock, self.mode_label):
             h.addWidget(w)
         h.addStretch(1)
         h.addWidget(self.conn_label)
@@ -300,9 +306,11 @@ class MainWindow(QMainWindow):
             self._disconnect()
             return
         url, mid = self.iface.currentText().strip(), self.mid.value()
+        read_only = not self.allow_writes.isChecked()
 
         def connect():
             link = open_link(url, mid)
+            link.read_only = read_only
             link.trace = lambda d, b: self.bridge.text.emit(f"{d} {b.hex(' ')}") if self._trace_on else None
             m = Motor(link)
             try:
@@ -351,6 +359,23 @@ class MainWindow(QMainWindow):
             finally:
                 t.close()
         self.submit(do, ok=lambda ids: self.log(f"motors found: {ids or 'none'}"))
+
+    def _writes_changed(self, on: bool) -> None:
+        if on and QMessageBox.question(
+                self, "Allow writes / motion",
+                "Leave read-only mode?\nParameter writes, flash saves, calibration, ID change, reboot and motion "
+                "commands will be sent to the motor.\nA backup of all parameters is taken before the first write.") \
+                != QMessageBox.StandardButton.Yes:
+            self.allow_writes.setChecked(False)
+            return
+        if self.motor:
+            self.motor.link.read_only = not on
+        self._show_mode()
+
+    def _show_mode(self) -> None:
+        ro = not self.allow_writes.isChecked()
+        self.mode_label.setText("READ-ONLY" if ro else "WRITES ENABLED")
+        self.mode_label.setStyleSheet("color:#2e7d32;font-weight:bold" if ro else f"color:{RISKY_COLOR};font-weight:bold")
 
     def _unlock_changed(self, on: bool) -> None:
         if on and QMessageBox.question(
@@ -863,6 +888,8 @@ def main(argv: list[str] | None = None) -> int:
     app = QApplication(argv)
     app.setApplicationName("rmdsetup")
     win = MainWindow(sim="--sim" in argv)
+    if "--iface" in argv and argv.index("--iface") + 1 < len(argv):
+        win.iface.setCurrentText(argv[argv.index("--iface") + 1])
     win.show()
     return app.exec()
 

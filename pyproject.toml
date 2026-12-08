@@ -6,6 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "rmdsetup"
 version = "0.1.0"
 description = "Native Linux setup tool for MyActuator RMD motors (reverse-engineered vendor protocol)"
+authors = [{ name = "sO-Ohan", email = "82870877+sO-Ohan@users.noreply.github.com" }]
 readme = "README.md"
 requires-python = ">=3.11"
 

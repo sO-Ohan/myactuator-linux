@@ -62,7 +62,9 @@ def main(argv: list[str] | None = None) -> int:
     c = sub.add_parser("calibrate", help="encoder calibration (ROTOR MOVES)")
     c.add_argument("--current", type=float, help="calibration current A (default: motor's 0x0E)")
     c.add_argument("-y", "--yes", action="store_true")
-    z = sub.add_parser("zero", help="set current position as zero in ROM, reboot")
+    z = sub.add_parser("zero", help="current position = 0 (0x64, ROM, reboot); --read / --restore OFFSET")
+    z.add_argument("--read", action="store_true", help="only read the zero offset (0x62)")
+    z.add_argument("--restore", type=int, help="write this zero offset back (0x63), e.g. the old one printed before")
     z.add_argument("-y", "--yes", action="store_true")
     i = sub.add_parser("set-id", help="change CAN ID, reboot")
     i.add_argument("new_id", type=int)
@@ -173,9 +175,16 @@ def _dispatch(a) -> int:  # noqa: C901 - flat command switch
             print(f"result: {'OK' if ok else 'FAILED'} (0x12 = {res})")
             return 0 if ok else 1
         elif a.cmd == "zero":
-            _confirm("Write the current position as zero to ROM (flash write) and reboot?", a.yes)
-            mot.set_zero_here()
-            print("done")
+            if a.read:
+                print(f"zero offset {mot.read_zero_offset()} pulses, angle {mot.angle():+.2f} deg")
+            elif a.restore is not None:
+                _confirm(f"Write zero offset {a.restore} to ROM (motor OFF, reboot)?", a.yes)
+                mot.write_zero_offset(a.restore)
+                print(f"zero offset now {mot.read_zero_offset()}, angle {mot.angle():+.2f} deg")
+            else:
+                _confirm("Motor OFF, write the current position as zero to ROM (flash) and reboot?", a.yes)
+                old, new = mot.set_zero_here()
+                print(f"zero offset {old} -> {new}; angle now {mot.angle():+.2f} deg. Undo: zero --restore {old}")
         elif a.cmd == "set-id":
             _confirm(f"Change motor ID {a.id} -> {a.new_id}? Make sure no other motor uses {a.new_id}.", a.yes)
             mot.change_id(a.new_id)

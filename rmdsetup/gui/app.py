@@ -760,11 +760,59 @@ class MainWindow(QMainWindow):
         self.calib_bar.setValue(pct)
         self.calib_label.setText(text)
 
+    def _read_zero(self) -> None:
+        if self._need_motor():
+            self.submit(self.motor.read_zero_offset, ok=lambda off: self.zero_lbl.setText(
+                f"Zero offset: {off} pulses (0x62)" + (f" · angle now {self._current_angle():+.2f}°"
+                                                       if self._current_angle() is not None else "")))
+
     def _set_zero(self) -> None:
-        if self._need_motor() and QMessageBox.question(
-                self, "Set zero", "Write the current position as zero to ROM (flash write) and reboot the motor?") \
-                == QMessageBox.StandardButton.Yes:
-            self.submit(self.motor.set_zero_here, ok=lambda _: self.log("zero written, motor rebooted"))
+        if not self._motion_allowed():
+            return
+        ang = self._current_angle()
+        msg = ("Make the current position 0°?\n\n" + (f"Angle now: {ang:+.2f}°\n" if ang is not None else "") +
+               "The motor turns OFF (shaft free), the zero is written to ROM (flash) and the motor reboots.\n"
+               "The old offset is saved so you can undo it.")
+        if QMessageBox.question(self, "Set zero here", msg) != QMessageBox.StandardButton.Yes:
+            return
+        self._jog_halt()
+        self.autostop_timer.stop()
+        self.recip_timer.stop()
+
+        def ok(res):
+            old, new = res
+            self._last_zero_old = old
+            self._moved = False
+            self.zero_lbl.setText(f"Zero offset: {new} pulses (was {old}) · this position is now 0°")
+            self.log(f"ZERO set: offset {old} -> {new} (0x64, rebooted). Undo restores {old}.")
+            if self._armed() and self.fs_comm.value():      # reboot cleared the watchdog setting: re-arm
+                self._arm()
+        self.submit(self.motor.set_zero_here, ok=ok)
+
+    def _restore_zero(self) -> None:
+        if not self._motion_allowed():
+            return
+        from PySide6.QtWidgets import QInputDialog
+        default = getattr(self, "_last_zero_old", None)
+        if default is None:                     # newest saved record for this motor ID
+            recs = sorted(backup_dir().glob(f"zero-id{self.motor.motor_id}-*.json"))
+            if recs:
+                default = json.loads(recs[-1].read_text()).get("old_offset")
+        val, ok = QInputDialog.getInt(self, "Write zero offset (0x63)",
+                                      "Zero offset to write (pulses). Pre-filled with the offset before your last "
+                                      "'Set zero here':", int(default or 0), -2**31, 2**31 - 1)
+        if not ok or QMessageBox.question(self, "Write zero offset",
+                                          f"Write zero offset {val} to ROM and reboot the motor (it turns OFF)?") \
+                != QMessageBox.StandardButton.Yes:
+            return
+
+        def done(_):
+            self._moved = False
+            self.zero_lbl.setText(f"Zero offset: {val} pulses (written with 0x63)")
+            self.log(f"ZERO offset written: {val} (0x63, rebooted)")
+            if self._armed() and self.fs_comm.value():
+                self._arm()
+        self.submit(self.motor.write_zero_offset, val, ok=done)
 
     def _change_id(self) -> None:
         if not self._need_motor():
@@ -979,7 +1027,29 @@ class MainWindow(QMainWindow):
         f.addRow("Max current allowed", self.lim_cur)
         f.addRow(note("0 s = no auto-stop. Commands over the max are refused. Position modes have no torque "
                       "limit (stall current applies)."))
-        left.addWidget(self._section("Limits && auto-stop", body))
+        body_limits = body
+        body = QWidget()
+        zf = QVBoxLayout(body)
+        self.zero_lbl = note("Zero offset: — (press Read)")
+        zf.addWidget(self.zero_lbl)
+        zh = QHBoxLayout()
+        zr = QPushButton("Read")
+        zr.setToolTip("0x62: read the multi-turn zero offset")
+        zr.clicked.connect(self._read_zero)
+        self.btn_zero = QPushButton("Set zero here")
+        self.btn_zero.setProperty("variant", "primary")
+        self.btn_zero.setToolTip("0x80 off → 0x64 current position = 0 (ROM) → 0x76 reboot")
+        self.btn_zero.clicked.connect(self._set_zero)
+        self.btn_zero_undo = QPushButton("Undo / set offset…")
+        self.btn_zero_undo.setToolTip("0x63: write an earlier zero offset back (ROM) and reboot")
+        self.btn_zero_undo.clicked.connect(self._restore_zero)
+        for b in (zr, self.btn_zero, self.btn_zero_undo):
+            zh.addWidget(b)
+        zf.addLayout(zh)
+        zf.addWidget(note("Writes flash (limited write cycles: don't repeat it in a loop). The motor turns OFF "
+                          "and reboots; afterwards this spot reads 0°. The old offset is saved, so Undo works."))
+        left.addWidget(self._section("Zero position", body, open_=True))
+        left.addWidget(self._section("Limits && auto-stop", body_limits))
 
         body = QWidget()
         f = QFormLayout(body)
@@ -1177,7 +1247,8 @@ class MainWindow(QMainWindow):
             return
         on = self.motor is not None
         ok = on and not self.motor.link.read_only
-        for b in (self.btn_run, self.btn_jog_l, self.btn_jog_r, self.btn_recip, *getattr(self, "_quick_btns", [])):
+        for b in (self.btn_run, self.btn_jog_l, self.btn_jog_r, self.btn_recip, self.btn_zero, self.btn_zero_undo,
+                  *getattr(self, "_quick_btns", [])):
             b.setEnabled(ok)
         self.btn_stop.setEnabled(on)
         self.btn_off.setEnabled(on)

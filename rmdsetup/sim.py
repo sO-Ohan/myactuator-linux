@@ -42,6 +42,8 @@ class SimMotor:
         self.calib_left = -1
         self.calib_polls = calib_polls
         self.angle = 0.0          # output deg
+        self.zero_offset = 0      # 0x62 / 0x63 / 0x64
+        self.pending_zero = None
         self.speed_dps = 0.0
         self.target = None        # (mode, value, speed_limit)
         self.errors = 0
@@ -124,10 +126,20 @@ class SimMotor:
             elif fn == 0x02:
                 self.ram[0x32] = float(d[4])
             rep[1:8] = d[1:8]
-        elif cmd == 0x64:
-            self.flash[0x21] = self.angle
+        elif cmd == 0x62:
+            rep[4:8] = struct.pack("<i", self.zero_offset)
+        elif cmd == 0x64:                     # sim scale: 100 pulses per output degree
+            self.pending_zero = self.zero_offset + int(round(self.angle * 100))
+            rep[4:8] = struct.pack("<i", self.pending_zero)
+            self.flash_writes += 1
+        elif cmd == 0x63:
+            self.pending_zero = struct.unpack_from("<i", d, 4)[0]
+            rep[:] = d
             self.flash_writes += 1
         elif cmd == 0x76:
+            if self.pending_zero is not None:
+                self.angle -= (self.pending_zero - self.zero_offset) / 100.0
+                self.zero_offset, self.pending_zero = self.pending_zero, None
             if self.pending_id:
                 self.id, self.pending_id = self.pending_id, None
             self.ram = dict(self.flash)

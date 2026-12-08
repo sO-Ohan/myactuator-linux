@@ -285,7 +285,7 @@ def test_read_only_guard():
                lambda: m.write_name("x"), lambda: m.cmd(0x19, 1), lambda: m.cmd(0xC0, 0, 0x13, 1, 1)):
         with pytest.raises(ReadOnlyError):
             fn()
-    assert all(_is_read(f.data) for f in t.sent[n:])         # only reads reached the bus
+    assert all(_is_read(f.data) or f.data[0] in (0x80, 0x81) for f in t.sent[n:])  # only reads / off reached the bus
     n = len(t.sent)
     m.motor_off(); m.stop()                                  # safety commands always pass
     assert [f.data[0] for f in t.sent[n:]] == [0x80, 0x81]
@@ -332,3 +332,22 @@ def test_comm_timeout_and_position_limits():
     m.read_info()
     m.run_position(431, 360)                                # sim clamps like the real motor
     assert t.motors[0].target[1] == 180.0
+
+
+def test_zero_set_and_undo(tmp_path):
+    t, m = make()
+    m.read_info()
+    sim = t.motors[0]
+    sim.angle = 42.0
+    assert m.read_zero_offset() == 0
+    old, new = m.set_zero_here()
+    sent = [f.data[0] for f in t.sent]
+    i = sent.index(0x64)
+    assert old == 0 and new == 4200 and 0x80 in sent[:i] and 0x76 in sent[i:]   # off before ROM write, reboot after
+    assert abs(m.angle()) < 0.01 and m.read_zero_offset() == 4200
+    rec = sorted((tmp_path / "rmdsetup" / "backups").glob("zero-id1-*.json"))
+    assert rec and json.loads(rec[-1].read_text())["old_offset"] == 0
+    m.write_zero_offset(old)                                                      # undo
+    assert abs(m.angle() - 42.0) < 0.01 and m.read_zero_offset() == 0
+    m.link.read_only = True
+    assert m.read_zero_offset() == 0                                              # 0x62 is a read

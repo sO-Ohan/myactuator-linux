@@ -72,7 +72,7 @@ class Link:
 def _is_read(d: bytes) -> bool:
     """Strict whitelist of frames that only read. Anything else is a write, a motion or unknown."""
     d = bytes(d).ljust(8, b"\0")
-    if d[0] in (0x92, 0x9A, 0x9C, 0x9D, 0xB2):          # documented status/angle/firmware reads
+    if d[0] in (0x62, 0x92, 0x9A, 0x9C, 0x9D, 0xB2):          # documented status/angle/firmware reads
         return not any(d[1:])
     if d[0] == 0xC0:                                     # C0 00 idx 01 00 00 00 00 (vendor getter)
         return d[1] == 0 and d[3] == 1 and not any(d[4:])
@@ -417,11 +417,51 @@ class Motor:
         progress and progress(100, "calibration timeout")
         return False, float("nan")
 
-    def set_zero_here(self) -> None:
-        """0x64: write current position as zero to ROM, then reboot (flash write)."""
-        self.cmd(0x64)
+    def read_zero_offset(self) -> int:
+        """0x62 (V4.4): multi-turn encoder zero offset, encoder pulses (int32)."""
+        return struct.unpack_from("<i", self.cmd(0x62), 4)[0]
+
+    def _wait_alive(self, timeout_s: float = 4.0) -> None:
+        end = time.monotonic() + timeout_s
+        while time.monotonic() < end:
+            try:
+                self.status1()
+                return
+            except NoReply:
+                time.sleep(0.2)
+        raise MotorError(f"motor {self.motor_id} did not come back after reboot")
+
+    def _record_zero(self, old: int, new: int, how: str) -> Path:
+        backup_dir().mkdir(parents=True, exist_ok=True)
+        path = backup_dir() / f"zero-id{self.motor_id}-{time.strftime('%Y%m%d-%H%M%S')}.json"
+        path.write_text(json.dumps({"motor_id": self.motor_id, "name": self.info.name if self.info else None,
+                                    "old_offset": old, "new_offset": new, "how": how,
+                                    "time": time.strftime("%Y-%m-%d %H:%M:%S")}, indent=2))
+        return path
+
+    def set_zero_here(self) -> tuple[int, int]:
+        """Current position becomes 0 (V4.4 0x64): motor OFF (ROM write only works disabled), 0x64, 0x76 reboot.
+        Flash write. The old offset is saved to the backup folder so it can be restored with write_zero_offset."""
+        old = self.read_zero_offset()
+        self.motor_off()
+        time.sleep(0.05)
+        new = struct.unpack_from("<i", self.cmd(0x64), 4)[0]
+        self._record_zero(old, new, "0x64 set zero here")
         self.reboot()
         time.sleep(1.0)
+        self._wait_alive()
+        return old, new
+
+    def write_zero_offset(self, offset: int) -> None:
+        """0x63: write a given zero offset (pulses) to ROM, then reboot. Used to undo a zero."""
+        old = self.read_zero_offset()
+        self.motor_off()
+        time.sleep(0.05)
+        self.cmd(0x63, 0, 0, 0, *struct.pack("<i", int(offset)))
+        self._record_zero(old, int(offset), "0x63 write offset")
+        self.reboot()
+        time.sleep(1.0)
+        self._wait_alive()
 
     def change_id(self, new_id: int, settle_s: float = 3.0) -> None:
         """Vendor frame `20 05 05 00 <id>` (V4.4 doc has DATA[2]=0; firmware echoes the frame).

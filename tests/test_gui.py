@@ -115,6 +115,16 @@ def test_gui_session(app, monkeypatch, tmp_path):
     w._motor_off()
     w.live.setChecked(False)
 
+    # zero: set here, then undo
+    sim.angle = 30.0
+    w._set_zero()
+    assert wait_until(app, lambda: "is now 0" in w.zero_lbl.text(), timeout=8), errors
+    assert sim.zero_offset == 3000
+    import PySide6.QtWidgets as QW
+    monkeypatch.setattr(QW.QInputDialog, "getInt", lambda *a, **k: (a[3], True))   # accept pre-filled old offset
+    w._restore_zero()
+    assert wait_until(app, lambda: sim.zero_offset == 0, timeout=8), errors
+
     # unticking writes: watchdog back to 0, read-only again
     w.allow_writes.setChecked(False)
     assert wait_until(app, lambda: sim.comm_timeout_ms == 0 and w.motor.link.read_only), errors

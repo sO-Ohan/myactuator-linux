@@ -1,11 +1,11 @@
 # rmdsetup: native Linux setup tool for MyActuator RMD motors
 
-A replacement for the Windows-only *MYACTUATOR Setup Software V4.0*. It is built from a
-reverse-engineered protocol (see `../myactuator-re/notes/PROTOCOL.md` and `USBCAN_Z.md`),
-cross-checked against the official CAN protocol V4.4 (`../myactuator-re/notes/MYACTUATOR_KB.md`).
+A native Linux replacement for the Windows-only *MYACTUATOR Setup Software V4.0* (GUI + CLI + Python
+library). The vendor tool's protocol was reverse-engineered (with MyActuator's permission) and
+cross-checked against MyActuator's official CAN protocol V4.4. Not an official MyActuator product.
 
-**Status:** tested against a protocol simulator, a fake USB device and a real kernel `vcan0`.
-**Not yet tested on a real motor or a real USBCAN-Z.** The checklist below is the first session on hardware.
+**Status:** tested on real RMD-X4-P36-36 and RH25-100 motors over a PEAK PCAN-USB (SocketCAN): reads,
+RAM writes, motion, motor watchdog (0xB3). The USBCAN-Z libusb driver is only tested against a fake device.
 
 ## What it does
 - Reads motor info, the encoder/calibration group, PID, protection, planning and motor parameters,

@@ -25,8 +25,7 @@ Section: electronics
 Priority: optional
 Architecture: amd64
 Installed-Size: $size
-Depends: libc6 (>= 2.35)
-Recommends: libxcb-cursor0, libegl1, libgl1
+Depends: libc6 (>= 2.35), libglib2.0-0, libegl1, libgl1, libfontconfig1, libdbus-1-3, libxkbcommon0, libxkbcommon-x11-0, libx11-6, libxcb1, libxcb-cursor0
 Conflicts: rmdsetup
 Replaces: rmdsetup
 Maintainer: sO-Ohan <82870877+sO-Ohan@users.noreply.github.com>

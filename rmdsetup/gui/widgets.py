@@ -25,8 +25,8 @@ from PySide6.QtWidgets import (
 try:
     from .theme import COLORS
 except Exception:
-    COLORS = {"bg": "#dfe3e8", "panel": "#f6f7f9", "panel_alt": "#e9ecf0", "border": "#a9b1bc", "text": "#1b232d",
-              "muted": "#5a6573", "accent": "#0b63c5", "ok": "#1b8a4b", "warn": "#b85f00", "bad": "#c1272d", "info": "#0b63c5"}
+    COLORS = {"bg": "#e6eaf0", "panel": "#f7f9fc", "panel_alt": "#eef1f6", "border": "#9db0c6", "text": "#1c2733",
+              "muted": "#5b6b7d", "accent": "#2a6ebb", "ok": "#2e8b57", "warn": "#b85f00", "bad": "#c1272d", "info": "#2a6ebb"}
 STATE_COLOR = {"normal": COLORS["text"], "ok": COLORS["ok"], "warn": COLORS["warn"], "bad": COLORS["bad"], "idle": COLORS["muted"], "info": COLORS["accent"]}
 
 __all__ = ["ValueTile", "LedPanel", "Pill", "ArcGauge", "COLORS", "STATE_COLOR"]

@@ -1,4 +1,4 @@
-"""Light engineering-workbench theme (CAD / MATLAB style) for the rmdsetup GUI.
+"""Light engineering themes (SolidWorks, MATLAB) for the rmdsetup GUI.
 
 Public API:
     COLORS        base palette (dict of hex strings)
@@ -14,30 +14,78 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:  # pragma: no cover
     from PySide6.QtWidgets import QApplication
 
-COLORS: dict[str, str] = {
-    "bg": "#dfe3e8",        # window / workspace gray
-    "panel": "#f6f7f9",     # panel body
-    "panel_alt": "#e9ecf0",  # buttons, table headers
-    "border": "#a9b1bc",
-    "text": "#1b232d",
-    "muted": "#5a6573",
-    "accent": "#0b63c5",
-    "ok": "#1b8a4b",
+_SOLIDWORKS = {
+    "bg": "#e6eaf0",        # workspace (SolidWorks light blue-gray)
+    "panel": "#f7f9fc",     # PropertyManager body
+    "panel_alt": "#eef1f6",  # buttons, table headers
+    "border": "#9db0c6",
+    "text": "#1c2733",
+    "muted": "#5b6b7d",
+    "accent": "#2a6ebb",
+    "ok": "#2e8b57",
     "warn": "#b85f00",
     "bad": "#c1272d",
-    "info": "#0b63c5",
+    "info": "#2a6ebb",
     "plot_bg": "#ffffff",
-    "header": "#cfd5dc",    # panel header bands, tab bar
+    "header": "#cfdbea",    # PropertyManager header band, tab strip
+    "hover": "#ffe9b0",     # SolidWorks signature amber hover
+    "hover_border": "#e2a63a",
+    "select": "#bcd8f4",
+}
+_MATLAB = {
+    "bg": "#f0f0f0",        # MATLAB Desktop gray
+    "panel": "#ffffff",
+    "panel_alt": "#f7f7f7",
+    "border": "#c4c4c4",
+    "text": "#212121",
+    "muted": "#6b6b6b",
+    "accent": "#0076a8",    # MATLAB blue
+    "ok": "#2e7d32",
+    "warn": "#c25400",
+    "bad": "#b3261e",
+    "info": "#0076a8",
+    "plot_bg": "#ffffff",
+    "header": "#e3e3e3",
+    "hover": "#d6e9f6",
+    "hover_border": "#0076a8",
+    "select": "#cde5f5",
+}
+THEMES: dict[str, dict[str, str]] = {"solidworks": _SOLIDWORKS, "matlab": _MATLAB}
+_PLOT = {
+    "solidworks": ["#2a6ebb", "#2e8b57", "#d9730d", "#c1272d", "#7040c8", "#0e7490"],
+    "matlab": ["#0072BD", "#D95319", "#EDB120", "#7E2F8E", "#77AC30", "#4DBEEE"],  # MATLAB default line order
 }
 
-PLOT_COLORS: list[str] = [
-    "#0b63c5",  # blue
-    "#1b8a4b",  # green
-    "#d9730d",  # orange
-    "#c1272d",  # red
-    "#7040c8",  # violet
-    "#0e7490",  # teal
-]
+
+def _theme_file() -> str:
+    import os
+    return os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "rmdsetup", "theme")
+
+
+def current_theme() -> str:
+    """Theme name: $RMDSETUP_THEME, else the saved choice, else solidworks."""
+    import os
+    name = os.environ.get("RMDSETUP_THEME", "").strip().lower()
+    if name not in THEMES:
+        try:
+            name = open(_theme_file()).read().strip().lower()
+        except OSError:
+            name = ""
+    return name if name in THEMES else "solidworks"
+
+
+def save_theme(name: str) -> None:
+    """Persist the theme choice; it takes effect on the next start."""
+    import os
+    if name in THEMES:
+        os.makedirs(os.path.dirname(_theme_file()), exist_ok=True)
+        with open(_theme_file(), "w") as f:
+            f.write(name + "\n")
+
+
+THEME_NAME = current_theme()
+COLORS: dict[str, str] = dict(THEMES[THEME_NAME])
+PLOT_COLORS: list[str] = list(_PLOT[THEME_NAME])
 
 # Literal values used by the stylesheet only (not part of the public palette).
 _INPUT_BG = "#ffffff"
@@ -85,7 +133,7 @@ QTabBar::tab {
     font-weight: bold;
 }
 QTabBar::tab:selected { background: $panel; color: $text; border-top: 2px solid $accent; }
-QTabBar::tab:hover:!selected { background: $panel_alt; color: $text; }
+QTabBar::tab:hover:!selected { background: $hover; color: $text; border-top: 2px solid $hover_border; }
 
 /* ---- buttons -------------------------------------------------------------- */
 QPushButton {
@@ -96,8 +144,8 @@ QPushButton {
     padding: 2px 12px;
     min-height: 18px;
 }
-QPushButton:hover { background: $white; border: 1px solid $accent; }
-QPushButton:pressed { background: $border; }
+QPushButton:hover { background: $hover; border: 1px solid $hover_border; }
+QPushButton:pressed { background: $hover_border; }
 QPushButton:disabled { background: $bg; color: $muted; border: 1px solid $border; }
 QPushButton:checked { background: $accent; color: $white; border: 1px solid $accent_lo; font-weight: bold; }
 
@@ -122,7 +170,7 @@ QPushButton[variant="warning"]:pressed { background: $warn_lo; }
 QPushButton[variant="warning"]:disabled { background: $bg; color: $muted; border: 1px solid $border; }
 
 QPushButton[variant="ghost"] { background: transparent; border: 1px solid transparent; }
-QPushButton[variant="ghost"]:hover { background: $panel_alt; border: 1px solid $border; }
+QPushButton[variant="ghost"]:hover { background: $hover; border: 1px solid $hover_border; }
 QPushButton[variant="ghost"]:disabled { background: transparent; color: $muted; border: 1px solid transparent; }
 
 QPushButton[size="big"] { min-height: 40px; font-size: 14px; font-weight: bold; padding: 6px 20px; border-radius: 2px; }
@@ -135,9 +183,10 @@ QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox {
     border-radius: 0;
     padding: 1px 6px;
     min-height: 18px;
-    selection-background-color: $accent;
-    selection-color: $white;
+    selection-background-color: $select;
+    selection-color: $text;
 }
+QLineEdit:hover, QSpinBox:hover, QDoubleSpinBox:hover, QComboBox:hover { border: 1px solid $hover_border; }
 QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus { border: 1px solid $accent; }
 QLineEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, QComboBox:disabled { background: $panel_alt; color: $muted; }
 QLineEdit:read-only { background: $panel_alt; }
@@ -145,12 +194,12 @@ QComboBox::drop-down { border: none; border-left: 1px solid $border; width: 18px
 QComboBox::down-arrow { width: 0; height: 0; border-left: 4px solid transparent;
     border-right: 4px solid transparent; border-top: 5px solid $muted; }
 QComboBox QAbstractItemView { background: $white; color: $text; border: 1px solid $border;
-    selection-background-color: $accent; selection-color: $white; outline: 0; }
+    selection-background-color: $select; selection-color: $text; outline: 0; }
 QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {
     subcontrol-origin: border; width: 16px; background: $panel_alt; border-left: 1px solid $border; }
 QAbstractSpinBox::up-button { subcontrol-position: top right; }
 QAbstractSpinBox::down-button { subcontrol-position: bottom right; }
-QAbstractSpinBox::up-button:hover, QAbstractSpinBox::down-button:hover { background: $border; }
+QAbstractSpinBox::up-button:hover, QAbstractSpinBox::down-button:hover { background: $hover; }
 QAbstractSpinBox::up-arrow { width: 0; height: 0; border-left: 4px solid transparent;
     border-right: 4px solid transparent; border-bottom: 5px solid $muted; }
 QAbstractSpinBox::down-arrow { width: 0; height: 0; border-left: 4px solid transparent;
@@ -158,6 +207,7 @@ QAbstractSpinBox::down-arrow { width: 0; height: 0; border-left: 4px solid trans
 
 QCheckBox { spacing: 6px; color: $text; }
 QCheckBox::indicator { width: 14px; height: 14px; border-radius: 0; border: 1px solid $border; background: $input_bg; }
+QCheckBox::indicator:hover { border: 1px solid $hover_border; }
 QCheckBox::indicator:checked { background: $accent; border: 1px solid $accent_lo; }
 QCheckBox:disabled { color: $muted; }
 
@@ -169,8 +219,8 @@ QTableWidget, QTableView {
     border: 1px solid $border;
     border-radius: 0;
     gridline-color: $panel_alt;
-    selection-background-color: $accent;
-    selection-color: $white;
+    selection-background-color: $select;
+    selection-color: $text;
     outline: 0;
 }
 QHeaderView::section {
@@ -193,8 +243,8 @@ QPlainTextEdit, QTextEdit {
     padding: 4px;
     font-family: $mono;
     font-size: 12px;
-    selection-background-color: $accent;
-    selection-color: $white;
+    selection-background-color: $select;
+    selection-color: $text;
 }
 
 QProgressBar { background: $input_bg; color: $text; border: 1px solid $border; border-radius: 0; text-align: center; }
@@ -207,7 +257,7 @@ QScrollBar:vertical { background: $panel_alt; width: 12px; margin: 0; border-lef
 QScrollBar:horizontal { background: $panel_alt; height: 12px; margin: 0; border-top: 1px solid $border; }
 QScrollBar::handle:vertical { background: $border; min-height: 28px; margin: 1px; }
 QScrollBar::handle:horizontal { background: $border; min-width: 28px; margin: 1px; }
-QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover { background: $muted; }
+QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover { background: $hover_border; }
 QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; border: none; background: none; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 
@@ -274,8 +324,8 @@ def apply_theme(app: "QApplication") -> None:
     pal.setColor(QPalette.ColorRole.ButtonText, QColor(c["text"]))
     pal.setColor(QPalette.ColorRole.BrightText, QColor(c["bad"]))
     pal.setColor(QPalette.ColorRole.Link, QColor(c["accent"]))
-    pal.setColor(QPalette.ColorRole.Highlight, QColor(c["accent"]))
-    pal.setColor(QPalette.ColorRole.HighlightedText, QColor(_WHITE))
+    pal.setColor(QPalette.ColorRole.Highlight, QColor(c["select"]))
+    pal.setColor(QPalette.ColorRole.HighlightedText, QColor(c["text"]))
     for role in (QPalette.ColorRole.Text, QPalette.ColorRole.ButtonText,
                  QPalette.ColorRole.WindowText):
         pal.setColor(QPalette.ColorGroup.Disabled, role, QColor(c["muted"]))

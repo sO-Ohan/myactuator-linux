@@ -22,7 +22,7 @@ from .. import __version__
 from ..params import BY_IDX, BY_KEY, ERROR_BITS, GROUPS, PID_COLS, PID_ROWS, PType, group_params
 from ..specs import find_spec
 from ..protocol import Motor, MotorInfo, Status, backup_dir, open_link, scan
-from .theme import COLORS, PLOT_COLORS, apply_theme, style_plot
+from .theme import COLORS, PLOT_COLORS, THEME_NAME, apply_theme, save_theme, style_plot
 from .widgets import ArcGauge, LedPanel, Pill, ValueTile
 
 RISKY_COLOR = COLORS["warn"]
@@ -182,6 +182,7 @@ class MainWindow(QMainWindow):
     def __init__(self, sim: bool = False):
         super().__init__()
         self.setWindowTitle(f"rmdsetup {__version__} — MyActuator setup (native)")
+        self._build_theme_menu()
         self.resize(1440, 940)
         self.pool = QThreadPool()
         self.pool.setMaxThreadCount(1)
@@ -1667,6 +1668,27 @@ class MainWindow(QMainWindow):
             if sp.orientation() != o:
                 sp.setOrientation(o)
                 sp.setSizes([330, 600] if narrow else [440, 900])
+
+    def _build_theme_menu(self) -> None:
+        from PySide6.QtGui import QActionGroup
+        sub = self.menuBar().addMenu("&View").addMenu("&Theme")
+        group = QActionGroup(self)
+        for name, label in (("solidworks", "SolidWorks"), ("matlab", "MATLAB")):
+            act = sub.addAction(label)
+            act.setCheckable(True)
+            act.setChecked(name == THEME_NAME)
+            group.addAction(act)
+            act.triggered.connect(lambda _=False, n=name: self._switch_theme(n))
+
+    def _switch_theme(self, name: str) -> None:
+        """Save the theme and restart. close() runs closeEvent, which turns the motor off and closes the link."""
+        if name == THEME_NAME:
+            return
+        save_theme(name)
+        import subprocess
+        self.close()
+        subprocess.Popen([sys.executable] + sys.orig_argv[1:], start_new_session=True)
+        QApplication.quit()
 
     def closeEvent(self, ev) -> None:  # noqa: N802 - Qt API
         self.live_timer.stop()

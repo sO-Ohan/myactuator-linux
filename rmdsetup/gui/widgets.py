@@ -25,14 +25,14 @@ from PySide6.QtWidgets import (
 try:
     from .theme import COLORS
 except Exception:
-    COLORS = {"bg": "#14171c", "panel": "#1b2027", "panel_alt": "#222833", "border": "#2d3542", "text": "#e6e9ef",
-              "muted": "#8b95a5", "accent": "#3d8bfd", "ok": "#2fbf71", "warn": "#f0a020", "bad": "#e5484d", "info": "#3d8bfd"}
+    COLORS = {"bg": "#dfe3e8", "panel": "#f6f7f9", "panel_alt": "#e9ecf0", "border": "#a9b1bc", "text": "#1b232d",
+              "muted": "#5a6573", "accent": "#0b63c5", "ok": "#1b8a4b", "warn": "#b85f00", "bad": "#c1272d", "info": "#0b63c5"}
 STATE_COLOR = {"normal": COLORS["text"], "ok": COLORS["ok"], "warn": COLORS["warn"], "bad": COLORS["bad"], "idle": COLORS["muted"], "info": COLORS["accent"]}
 
 __all__ = ["ValueTile", "LedPanel", "Pill", "ArcGauge", "COLORS", "STATE_COLOR"]
 
 _MONO = ["JetBrains Mono", "DejaVu Sans Mono", "monospace"]
-_DARK_TEXT = "#0b0e12"
+_DARK_TEXT = "#ffffff"
 _LIGHT_TEXT = "#ffffff"
 _STATE_KEY = {"normal": "text", "ok": "ok", "warn": "warn", "bad": "bad", "idle": "muted", "info": "accent"}
 
@@ -64,11 +64,11 @@ class ValueTile(QFrame):
         self.setProperty("role", "card")
         self._fmt = fmt
         self.setMinimumWidth(130)
-        self.setFixedHeight(88)
+        self.setFixedHeight(62)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setStyleSheet(
-            "QFrame#ValueTile { background: %s; border: 1px solid %s; border-radius: 8px; }"
-            % (_color("panel"), _color("border"))
+            "QFrame#ValueTile { background: #ffffff; border: 1px solid %s; border-top: 3px solid %s; border-radius: 0; }"
+            % (_color("border"), _color("accent"))
         )
 
         self._title = QLabel(title.upper())
@@ -97,8 +97,8 @@ class ValueTile(QFrame):
         row.addStretch(1)
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(12, 10, 12, 10)
-        lay.setSpacing(2)
+        lay.setContentsMargins(10, 4, 10, 4)
+        lay.setSpacing(0)
         lay.addWidget(self._title)
         lay.addLayout(row)
         lay.addWidget(self._sub)
@@ -219,7 +219,7 @@ class Pill(QLabel):
         else:
             bg, fg = _color("panel_alt"), _color("muted")
         self.setStyleSheet(
-            "QLabel#Pill { background: %s; color: %s; border-radius: 10px; padding: 3px 10px; }" % (bg, fg)
+            "QLabel#Pill { background: %s; color: %s; border-radius: 0; padding: 2px 8px; }" % (bg, fg)
         )
 
 

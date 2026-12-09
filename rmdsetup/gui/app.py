@@ -25,7 +25,7 @@ from ..protocol import Motor, MotorInfo, Status, backup_dir, open_link, scan
 from .theme import COLORS, PLOT_COLORS, apply_theme, style_plot
 from .widgets import ArcGauge, LedPanel, Pill, ValueTile
 
-RISKY_COLOR = "#f0a020"
+RISKY_COLOR = COLORS["warn"]
 
 
 def log_path() -> Path:
@@ -72,6 +72,8 @@ class ParamForm(QWidget):
         self.group = group
         self.form = QFormLayout(self)
         self.form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        self.form.setVerticalSpacing(3)
+        self.form.setContentsMargins(2, 2, 2, 2)
         self.edits: dict[str, QWidget] = {}
         self.labels: dict[str, QLabel] = {}
         self.read_values: dict[str, float] = {}
@@ -82,10 +84,12 @@ class ParamForm(QWidget):
                 w = QLineEdit()
                 w.setPlaceholderText("—")
             text = p.name + (f"  [{p.unit}]" if p.unit and "(" not in p.name else "")
+            if not isinstance(w, QCheckBox):
+                w.setMaximumWidth(240)
             lab = QLabel(text)
             tip = f"index 0x{p.idx:02X}  key {p.key}" + (f"\n{p.note}" if p.note else "")
             if p.risky:
-                lab.setText("⚠ " + text)
+                lab.setText("▲ " + text)
                 lab.setStyleSheet(f"color:{RISKY_COLOR}")
                 tip += "\nRISKY: unlock risky edits to change."
             lab.setToolTip(tip)
@@ -202,8 +206,8 @@ class MainWindow(QMainWindow):
 
         central = QWidget()
         root = QVBoxLayout(central)
-        root.setContentsMargins(10, 8, 10, 4)
-        root.setSpacing(8)
+        root.setContentsMargins(8, 6, 8, 2)
+        root.setSpacing(6)
         root.addLayout(self._build_conn_bar(sim))
         hdr = self._build_header()
         hdr.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
@@ -211,7 +215,7 @@ class MainWindow(QMainWindow):
         self.banner = QLabel("")
         self.banner.setWordWrap(True)
         self.banner.setStyleSheet(f"background:{COLORS['bad']}; color:white; font-weight:bold; padding:8px 12px;"
-                                  f" border-radius:8px;")
+                                  f" border-radius:0;")
         self.banner.setVisible(False)
         root.addWidget(self.banner)
         self.tabs = QTabWidget()
@@ -482,6 +486,7 @@ class MainWindow(QMainWindow):
         g = QGridLayout(w)
         info = QGroupBox("Motor info")
         fl = QFormLayout(info)
+        fl.setVerticalSpacing(2)
         self.info_labels = {}
         for key, title in (("name", "Name"), ("motor_number", "Motor number"), ("firmware", "Firmware"),
                            ("factory_time", "Factory date"), ("reduction_ratio", "Reduction ratio"),
@@ -505,6 +510,7 @@ class MainWindow(QMainWindow):
 
         ds = QGroupBox("Datasheet (MyActuator spec sheet, for reference)")
         self.ds_form = QFormLayout(ds)
+        self.ds_form.setVerticalSpacing(2)
         self.ds_labels = {}
         for key, title in (("model", "Model"), ("voltage", "Voltage min / rated / max"),
                            ("current", "Rated / peak current"), ("torque", "Rated / peak torque"),
@@ -596,11 +602,11 @@ class MainWindow(QMainWindow):
         mot_pp = self.forms.get("encoder") and self.forms["encoder"].read_values.get("pole_pairs")
         pp = f("pole_pairs")
         if mot_pp is not None and sp.get("pole_pairs") is not None and int(mot_pp) != sp["pole_pairs"]:
-            pp += f"   ⚠ motor stores {int(mot_pp)} (motor wins)"
+            pp += f"   ! motor stores {int(mot_pp)} (motor wins)"
         ratio = f("gear_ratio")
         if self.info and self.info.reduction_ratio and sp.get("gear_ratio") and \
                 abs(self.info.reduction_ratio - sp["gear_ratio"]) > 0.01:
-            ratio += f"   ⚠ motor stores {self.info.reduction_ratio:g}"
+            ratio += f"   ! motor stores {self.info.reduction_ratio:g}"
         rows = {"model": sp.get("model", "—"), "voltage": f("voltage_min_V", "voltage_rated_V", "voltage_max_V", unit="V"),
                 "current": f("rated_current_A", "peak_current_A", unit="A"),
                 "torque": f("rated_torque_Nm", "peak_torque_Nm", unit="Nm"), "kt": f("kt_Nm_per_A", unit="Nm/A"),
@@ -664,7 +670,7 @@ class MainWindow(QMainWindow):
         if not changed:
             self.log(f"[{group}] nothing changed")
             return
-        lines = [f"{'⚠ ' if BY_KEY[k].risky else ''}{BY_KEY[k].name}: "
+        lines = [f"{'▲ ' if BY_KEY[k].risky else ''}{BY_KEY[k].name}: "
                  f"{BY_KEY[k].display(form.read_values.get(k))} → {BY_KEY[k].display(v)}" for k, v in changed.items()]
         extra = "\nThe motor will REBOOT after saving." if group == "encoder" else ""
         if QMessageBox.question(self, "Save to motor",
@@ -862,7 +868,7 @@ class MainWindow(QMainWindow):
         self.flags_card = QFrame()
         self.flags_card.setObjectName("flagsCard")
         self.flags_card.setStyleSheet(f"#flagsCard {{ background:{COLORS['panel']}; border:1px solid {COLORS['bad']};"
-                                      f" border-radius:8px; }}")
+                                      f" border-radius:0; }}")
         h = QHBoxLayout(self.flags_card)
         h.setContentsMargins(12, 6, 12, 6)
         self.leds = LedPanel([(n, n) for n in ERROR_BITS.values()], columns=4)
@@ -1147,7 +1153,7 @@ class MainWindow(QMainWindow):
         right.addLayout(ctrl)
         try:
             import pyqtgraph as pg
-            pg.setConfigOptions(antialias=True, background=COLORS["bg"], foreground=COLORS["muted"])
+            pg.setConfigOptions(antialias=True, background=COLORS["plot_bg"], foreground=COLORS["muted"])
             plots = pg.GraphicsLayoutWidget()
             self.curves = {}
             first = None
@@ -1255,7 +1261,7 @@ class MainWindow(QMainWindow):
         if not on:
             text, col = "Not connected.", COLORS["muted"]
         elif not ok:
-            text, col = "🔒 Locked. Tick 'Allow writes / motion' at the top to run.", COLORS["warn"]
+            text, col = "Locked. Tick 'Allow writes / motion' at the top to run.", COLORS["warn"]
         else:
             text, col = "Ready. Esc = motor off.", COLORS["ok"]
         self.motion_hint.setText(text)
@@ -1293,7 +1299,7 @@ class MainWindow(QMainWindow):
             return
         self._tripped = True
         self._motor_off()
-        self.banner.setText(f"⚠ FAIL-SAFE: motor turned OFF ({reason}). Fix the cause, then RUN again.")
+        self.banner.setText(f"FAIL-SAFE: motor turned OFF ({reason}). Fix the cause, then RUN again.")
         self.banner.setVisible(True)
         self.log(f"FAIL-SAFE TRIP: {reason}")
 
